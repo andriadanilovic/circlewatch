@@ -1,12 +1,14 @@
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { MovieReader, MovieWriter } = require('./fileio');
+const { MovieReader, PieceStore, PIECE_SIZE } = require('./fileio');
+const { StreamServer } = require('./streamserver');
 const { VIDEO_EXTENSIONS, isValidMovie } = require('./videos');
 const { Player } = require('./player');
 
 const reader = new MovieReader();
-let writer = null; // created once the app is ready (needs the Videos folder path)
+let store = null; // friend's copy of the movie; created once the app is ready (needs the Videos folder)
+let streamServer = null;
 let mainWin = null;
 let player = null;
 const pickedPaths = new Set(); // only files the user chose may be hosted
@@ -47,7 +49,8 @@ function isInsideFolder(filePath, folder) {
 // The main screen runs the sync engine; the overlay shows the controls. Both talk to mpv here.
 ipcMain.handle('player-open', async (_e, filePath) => {
   // Only the movie the host picked, or a copy CircleWatch saved, can be played.
-  if (!pickedPaths.has(filePath) && !isInsideFolder(filePath, writer.folder)) throw new Error('Not a CircleWatch movie');
+  const isStream = streamServer && typeof filePath === 'string' && filePath.startsWith(`http://127.0.0.1:${streamServer.server.address().port}/${streamServer.token}/`);
+  if (!isStream && !pickedPaths.has(filePath) && !isInsideFolder(filePath, store.folder)) throw new Error('Not a CircleWatch movie');
   await player.open(filePath);
 });
 ipcMain.handle('player-close', () => player.close());
@@ -79,19 +82,48 @@ ipcMain.handle('host-open', async (_e, filePath) => {
   if (!pickedPaths.has(filePath)) throw new Error('That file was not chosen to host');
   await reader.open(filePath);
 });
-ipcMain.handle('host-read', (_e, offset, length) => reader.read(Number(offset), Math.min(Number(length), 4 * 1024 * 1024)));
+// For testing only: CIRCLEWATCH_TEST_UPLOAD_RATE (bytes/s) imitates a slow home upload.
+const TEST_RATE = Number(process.env.CIRCLEWATCH_TEST_UPLOAD_RATE) || 0;
+let nextFree = 0;
+async function testThrottle(bytes) {
+  if (!TEST_RATE) return;
+  const now = Date.now();
+  const start = Math.max(now, nextFree);
+  nextFree = start + (bytes / TEST_RATE) * 1000;
+  await new Promise((r) => setTimeout(r, nextFree - now));
+}
+ipcMain.handle('host-piece', async (_e, index) => {
+  const piece = await reader.readPiece(Number(index));
+  await testThrottle(piece.data.length);
+  return piece;
+});
+ipcMain.handle('host-hashes', (_e, list) => reader.hashesFor((Array.isArray(list) ? list : []).slice(0, 512).map(Number)));
 ipcMain.handle('host-close', () => reader.close());
 
-// ---- Friend: save the incoming movie ----
-ipcMain.handle('recv-open', (_e, name, size) => writer.open(name, size));
-ipcMain.handle('recv-write', (_e, data) => writer.write(data));
-ipcMain.handle('recv-finish', () => writer.finish());
-ipcMain.handle('recv-close', () => writer.close());
+// ---- Friend: store the movie's pieces as they arrive ----
+ipcMain.handle('store-open', (_e, name, size) => store.open(name, size));
+ipcMain.handle('store-write', (_e, index, data) => store.writePiece(Number(index), data));
+ipcMain.handle('store-read', (_e, index) => store.readPiece(Number(index)));
+ipcMain.handle('store-close', async () => {
+  if (streamServer) streamServer.close();
+  streamServer = null;
+  await store.close();
+});
+// Streaming: a local address mpv can play from while pieces are still arriving.
+ipcMain.handle('stream-url', async (_e, name) => {
+  if (!streamServer) {
+    streamServer = new StreamServer(store, (piece) => {
+      if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('stream-need', piece);
+    });
+    await streamServer.start();
+  }
+  return streamServer.url(name);
+});
 ipcMain.handle('show-in-folder', (_e, filePath) => {
-  if (isInsideFolder(filePath, writer.folder)) shell.showItemInFolder(filePath);
+  if (isInsideFolder(filePath, store.folder)) shell.showItemInFolder(filePath);
 });
 
-ipcMain.handle('config', () => ({ serverUrl: SERVER_URL }));
+ipcMain.handle('config', () => ({ serverUrl: SERVER_URL, pieceSize: PIECE_SIZE }));
 
 ipcMain.handle('pick-movie', async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -114,7 +146,7 @@ ipcMain.handle('describe-file', async (_event, filePath) => {
 });
 
 app.whenReady().then(() => {
-  writer = new MovieWriter(process.env.CIRCLEWATCH_VIDEOS || path.join(app.getPath('videos'), 'CircleWatch'));
+  store = new PieceStore(process.env.CIRCLEWATCH_VIDEOS || path.join(app.getPath('videos'), 'CircleWatch'));
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

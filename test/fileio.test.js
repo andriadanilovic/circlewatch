@@ -1,9 +1,10 @@
-// Tests for saving the incoming movie: writing, resuming, finishing, safe names.
+// Tests for piece storage (any order, resume, finish) and the local streaming server.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { safeFileName, MovieReader, MovieWriter } = require('../app/fileio');
+const { safeFileName, MovieReader, PieceStore, PIECE_SIZE, pieceCount, sha256 } = require('../app/fileio');
+const { StreamServer } = require('../app/streamserver');
 
 (async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cw-test-'));
@@ -13,58 +14,85 @@ const { safeFileName, MovieReader, MovieWriter } = require('../app/fileio');
     assert.equal(safeFileName(''), 'movie');
     console.log('ok  file names are made safe');
 
-    const data = Buffer.alloc(10_000_000);
-    for (let i = 0; i < data.length; i++) data[i] = (i * 31) & 0xff;
+    const size = 5 * PIECE_SIZE + 12345; // last piece is short
+    const data = Buffer.alloc(size);
+    for (let i = 0; i < size; i++) data[i] = (i * 31 + (i >> 11)) & 0xff;
     const src = path.join(dir, 'src.mkv');
     await fs.writeFile(src, data);
+    const count = pieceCount(size);
+    assert.equal(count, 6);
 
     const reader = new MovieReader();
     await reader.open(src);
-    assert.deepEqual(await reader.read(5, 3), data.subarray(5, 8));
-    assert.equal((await reader.read(data.length - 2, 10)).length, 2);
-    console.log('ok  host reads pieces of the movie');
+    const p5 = await reader.readPiece(5);
+    assert.equal(p5.data.length, 12345);
+    assert.equal(p5.hash, sha256(data.subarray(5 * PIECE_SIZE)));
+    assert.deepEqual((await reader.hashesFor([0]))[0], [0, sha256(data.subarray(0, PIECE_SIZE))]);
+    console.log('ok  host reads pieces with fingerprints');
 
     const outDir = path.join(dir, 'out');
-    // First attempt: copy 40%, then stop.
-    let w = new MovieWriter(outDir);
-    let info = await w.open('Film.mkv', data.length);
-    assert.deepEqual([info.offset, info.done], [0, false]);
-    await w.write(new Uint8Array(await reader.read(0, 4_000_000)));
-    await w.close();
+    // First session: pieces 4, 1, 5 arrive (any order), then the app closes.
+    let store = new PieceStore(outDir);
+    let info = await store.open('Film.mkv', size);
+    assert.equal(info.done, false);
+    for (const i of [4, 1, 5]) await store.writePiece(i, (await reader.readPiece(i)).data);
+    assert.deepEqual(await store.readPiece(4), data.subarray(4 * PIECE_SIZE, 5 * PIECE_SIZE));
+    await assert.rejects(store.readPiece(0), /Don't have/);
+    await assert.rejects(store.writePiece(2, Buffer.alloc(10)), /wrong size/);
+    await store.close();
 
-    // Second attempt resumes where it stopped.
-    w = new MovieWriter(outDir);
-    info = await w.open('Film.mkv', data.length);
-    assert.equal(info.offset, 4_000_000);
-    for (let off = info.offset; off < data.length; off += 1_000_000) {
-      await w.write(new Uint8Array(await reader.read(off, 1_000_000)));
-    }
-    const result = await w.finish();
-    assert.ok(result.ok);
+    // Second session resumes: only the missing pieces are needed.
+    store = new PieceStore(outDir);
+    info = await store.open('Film.mkv', size);
+    const have = Buffer.from(info.have, 'base64');
+    assert.deepEqual([...have], [0, 1, 0, 0, 1, 1]);
+    let result;
+    for (const i of [0, 2, 3]) result = await store.writePiece(i, (await reader.readPiece(i)).data);
+    assert.equal(result.done, true);
     assert.equal(result.path, path.join(outDir, 'Film.mkv'));
     assert.ok((await fs.readFile(result.path)).equals(data));
-    console.log('ok  interrupted copy resumes and ends up identical');
+    await assert.rejects(fs.stat(`${result.path}.part.pieces`));
+    // Still readable after finishing, so it can keep sharing with others.
+    assert.deepEqual(await store.readPiece(5), data.subarray(5 * PIECE_SIZE));
+    await store.close();
+    console.log('ok  pieces in any order, resume after closing, identical result');
 
-    // Joining again with the movie already copied: nothing to download.
-    w = new MovieWriter(outDir);
-    info = await w.open('Film.mkv', data.length);
-    assert.deepEqual([info.offset, info.done], [data.length, true]);
+    store = new PieceStore(outDir);
+    info = await store.open('Film.mkv', size);
+    assert.equal(info.done, true);
+    await store.close();
     console.log('ok  existing complete copy is reused');
 
-    // Incomplete copy is not renamed.
-    w = new MovieWriter(outDir);
-    await w.open('Other.mkv', 100);
-    await w.write(new Uint8Array(50));
-    assert.equal((await w.finish()).ok, false);
-    console.log('ok  incomplete copy is reported, not renamed');
+    await assert.rejects(new PieceStore(outDir).open('setup.exe', 1000), /isn't a video/);
+    await assert.rejects(new PieceStore(outDir).open('movie.mkv.exe', 1000), /isn't a video/);
+    console.log('ok  non-video files are refused');
 
-    await assert.rejects(new MovieWriter(outDir).open('setup.exe', 1000), /isn't a video/);
-    await assert.rejects(new MovieWriter(outDir).open('movie.mkv.exe', 1000), /isn't a video/);
-    w = new MovieWriter(outDir);
-    await w.open('Tiny.mp4', 10);
-    await assert.rejects(w.write(new Uint8Array(11)), /more data/);
-    await w.close();
-    console.log('ok  non-video files and oversized data are refused');
+    // Streaming server: a read waits for a missing piece and asks for it.
+    store = new PieceStore(path.join(dir, 'stream'));
+    await store.open('Stream.mkv', size);
+    const needed = [];
+    const server = new StreamServer(store, (p) => needed.push(p));
+    await server.start();
+    const url = server.url('Stream.mkv');
+    await store.writePiece(0, (await reader.readPiece(0)).data);
+    let res = await fetch(url, { headers: { range: 'bytes=100-199' } });
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get('content-range'), `bytes 100-199/${size}`);
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), data.subarray(100, 200));
+    const start = 3 * PIECE_SIZE - 50;
+    const pending = fetch(url, { headers: { range: `bytes=${start}-${start + 99}` } });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(needed.slice(-1), [2]); // it asked for piece 2 and is waiting
+    await store.writePiece(2, (await reader.readPiece(2)).data);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(needed.slice(-1), [3]);
+    await store.writePiece(3, (await reader.readPiece(3)).data);
+    res = await pending;
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), data.subarray(start, start + 100));
+    assert.equal((await fetch(url.replace(server.token, 'wrong'))).status, 404);
+    server.close();
+    await store.close();
+    console.log('ok  streaming waits for missing pieces and asks for them');
 
     await reader.close();
     console.log('\nAll file tests passed.');

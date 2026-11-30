@@ -72,7 +72,7 @@ function roomView(room) {
     hostId: room.hostId,
     movie: room.movie,
     playback: room.playback,
-    members: [...room.members.values()].map(({ id, name, color, progress, ws }) => ({ id, name, color, progress, away: !ws })),
+    members: [...room.members.values()].map(({ id, name, color, progress, ready, ws }) => ({ id, name, color, progress, ready, away: !ws })),
   };
 }
 
@@ -92,6 +92,7 @@ function addMember(room, ws, name, progress) {
     name: cleanName(name),
     color,
     progress,
+    ready: false,
     ws,
     ip: ws.ip,
     token: crypto.randomBytes(16).toString('hex'), // lets this person reconnect to their place
@@ -144,11 +145,19 @@ function disconnected(ws) {
 function handle(ws, msg) {
   switch (msg.t) {
     case 'create': {
-      const movie = { name: String((msg.movie && msg.movie.name) || '').slice(0, 200), size: Number(msg.movie && msg.movie.size) };
+      const m = msg.movie || {};
+      const movie = {
+        name: String(m.name || '').slice(0, 200),
+        size: Number(m.size),
+        // How friends get it: copy everything first, or stream while it arrives.
+        mode: m.mode === 'stream' ? 'stream' : 'download',
+        quality: m.quality === '1080p' ? '1080p' : 'original',
+      };
       if (!isValidMovie(movie)) return send(ws, { t: 'error', msg: 'Only video files can be shared.' });
       if (ws.room) leave(ws);
       const room = { code: makeCode(), movie, members: new Map(), banned: new Set(), playback: null };
       const me = addMember(room, ws, msg.name, 100);
+      me.ready = true;
       room.hostId = me.id;
       rooms.set(room.code, room);
       send(ws, joinedMessage(room, me));
@@ -212,7 +221,9 @@ function handle(ws, msg) {
         // Small lead time so every PC starts at the same moment.
         room.playback = { playing: true, position, at: now + 400, action: 'play', by, seq: pb.seq + 1 };
       } else if (msg.action === 'pause') {
-        room.playback = { playing: false, position, at: now, action: 'pause', by, seq: pb.seq + 1 };
+        // reason 'buffering': paused automatically because someone's stream needs to catch up.
+        const reason = msg.reason === 'buffering' ? 'buffering' : undefined;
+        room.playback = { playing: false, position, at: now, action: 'pause', by, seq: pb.seq + 1, reason };
       } else if (msg.action === 'seek') {
         room.playback = { playing: pb.playing, position, at: now + (pb.playing ? 400 : 0), action: 'seek', by, seq: pb.seq + 1 };
       } else if (msg.action === 'stop') {
@@ -229,6 +240,8 @@ function handle(ws, msg) {
     case 'progress': {
       if (!ws.room) return;
       ws.member.progress = Math.max(0, Math.min(100, Number(msg.pct) || 0));
+      // Ready = has the whole movie, or (streaming) has enough buffered to start.
+      ws.member.ready = ws.member.progress >= 100 || msg.ready === true;
       broadcastRoom(ws.room);
       break;
     }

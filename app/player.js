@@ -21,7 +21,8 @@ class Player {
     this.videoWin = null;
     this.mpv = null;
     this.overlay = null;
-    this.state = { position: 0, paused: true, speed: 1, duration: 0, eof: false, volume: 100, muted: false };
+    // buffering: waiting for more of the movie to arrive (streaming); cached: seconds ready ahead
+    this.state = { position: 0, paused: true, speed: 1, duration: 0, eof: false, volume: 100, muted: false, buffering: false, cached: 0 };
     this.pushTimer = null;
     this.follow = () => this.placeOverlay();
   }
@@ -41,7 +42,9 @@ class Player {
     const extraArgs = process.env.CIRCLEWATCH_MPV_ARGS ? process.env.CIRCLEWATCH_MPV_ARGS.split(' ') : [];
     this.openVideoWindow();
     await mpv.start({ wid: nativeWindowId(this.videoWin), extraArgs });
-    for (const prop of ['time-pos', 'pause', 'speed', 'duration', 'eof-reached', 'volume', 'mute']) await mpv.observe(prop);
+    for (const prop of ['time-pos', 'pause', 'speed', 'duration', 'eof-reached', 'volume', 'mute', 'paused-for-cache', 'demuxer-cache-duration']) {
+      await mpv.observe(prop);
+    }
     await mpv.command('loadfile', filePath);
     this.openOverlay();
     this.pushTimer = setInterval(() => this.pushState(), STATE_PUSH_MS);
@@ -56,6 +59,8 @@ class Player {
     else if (name === 'eof-reached') s.eof = !!value;
     else if (name === 'volume' && typeof value === 'number') s.volume = value;
     else if (name === 'mute') s.muted = !!value;
+    else if (name === 'paused-for-cache') s.buffering = !!value;
+    else if (name === 'demuxer-cache-duration') s.cached = typeof value === 'number' ? value : 0;
   }
 
   pushState() {

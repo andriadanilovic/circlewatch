@@ -6,18 +6,23 @@ contextBridge.exposeInMainWorld('circlewatch', {
   // For drag and drop: turn a dropped File into its path on disk, then describe it.
   describeDroppedFile: (file) => ipcRenderer.invoke('describe-file', webUtils.getPathForFile(file)),
 
-  // Host: read pieces of the movie being shared.
+  // Host: read pieces of the movie being shared, with their fingerprints.
   hostOpen: (filePath) => ipcRenderer.invoke('host-open', filePath),
-  hostRead: (offset, length) => ipcRenderer.invoke('host-read', offset, length),
+  host: {
+    readPiece: (index) => ipcRenderer.invoke('host-piece', index),
+    hashes: (list) => ipcRenderer.invoke('host-hashes', list),
+  },
   hostClose: () => ipcRenderer.invoke('host-close'),
 
-  // Friend: save the movie as it arrives.
-  recv: {
-    open: (name, size) => ipcRenderer.invoke('recv-open', name, size),
-    write: (data) => ipcRenderer.invoke('recv-write', data),
-    finish: () => ipcRenderer.invoke('recv-finish'),
-    close: () => ipcRenderer.invoke('recv-close'),
+  // Friend: store pieces as they arrive (and share them on).
+  store: {
+    open: (name, size) => ipcRenderer.invoke('store-open', name, size),
+    writePiece: (index, data) => ipcRenderer.invoke('store-write', index, data),
+    readPiece: (index) => ipcRenderer.invoke('store-read', index),
+    close: () => ipcRenderer.invoke('store-close'),
   },
+  streamUrl: (name) => ipcRenderer.invoke('stream-url', name),
+  onStreamNeed: (fn) => ipcRenderer.on('stream-need', (_e, piece) => fn(piece)),
   showInFolder: (filePath) => ipcRenderer.invoke('show-in-folder', filePath),
 });
 

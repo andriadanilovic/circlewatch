@@ -112,7 +112,7 @@ function onMessage(msg) {
         state.reconnecting = false;
         state.me = msg.you;
         state.room = msg.room;
-        if (state.transfer && state.transfer.keepOnly) state.transfer.keepOnly(msg.room.members.map((m) => m.id));
+        if (state.transfer) state.transfer.updateMembers(msg.room.members.map((m) => m.id));
         renderLobby();
         toast('Reconnected.');
         break;
@@ -130,7 +130,7 @@ function onMessage(msg) {
       break;
     case 'room':
       state.room = msg.room;
-      if (state.transfer && state.transfer.keepOnly) state.transfer.keepOnly(msg.room.members.map((m) => m.id));
+      if (state.transfer) state.transfer.updateMembers(msg.room.members.map((m) => m.id));
       renderLobby();
       break;
     case 'time':
@@ -194,42 +194,50 @@ function leaveRoom(notifyServer = true) {
   show('start');
 }
 
-// ---------- movie copy ----------
+// ---------- movie sharing (BitTorrent-style) ----------
 
 const signal = (to, data) => send({ t: 'signal', to, data });
+
+function sendProgress(force) {
+  const copy = state.copy;
+  if (!copy) return;
+  const now = Date.now();
+  if (!force && now - state.lastProgressSent < 1000) return;
+  state.lastProgressSent = now;
+  const streaming = state.room && state.room.movie.mode === 'stream';
+  send({ t: 'progress', pct: copy.done ? 100 : copy.pct, ready: copy.done || (streaming && copy.streamReady) });
+}
 
 async function startTransfer() {
   stopTransfer();
   const room = state.room;
-  if (state.me === room.hostId) {
-    await window.circlewatch.hostOpen(state.movie.path);
-    state.transfer = new window.CWTransfer.HostTransfer({
-      size: room.movie.size,
-      read: (offset, length) => window.circlewatch.hostRead(offset, length),
-      signal,
-    });
-    return;
-  }
-
-  state.copy = { pct: 0, bytesPerSec: 0, done: false };
+  const isHost = state.me === room.hostId;
+  if (isHost) await window.circlewatch.hostOpen(state.movie.path);
+  state.copy = isHost ? null : { pct: 0, bytesPerSec: 0, done: false };
   state.lastProgressSent = 0;
-  const transfer = new window.CWTransfer.FriendTransfer({
+  const swarm = new window.CWSwarm.Swarm({
+    me: state.me,
     hostId: room.hostId,
     movie: room.movie,
-    io: window.circlewatch.recv,
+    pieceSize: state.pieceSize,
+    mode: room.movie.mode,
     signal,
-    onProgress: ({ pct, bytesPerSec }) => {
-      state.copy = { ...state.copy, pct, bytesPerSec };
-      const now = Date.now();
-      if (now - state.lastProgressSent > 1000) {
-        state.lastProgressSent = now;
-        send({ t: 'progress', pct });
+    store: window.circlewatch.store,
+    host: window.circlewatch.host,
+    onProgress: (p) => {
+      if (isHost) {
+        state.upload = p.upBytesPerSec;
+        return;
       }
+      const wasReady = state.copy && state.copy.streamReady;
+      state.copy = { ...state.copy, ...p, error: null };
+      sendProgress(p.streamReady && !wasReady);
       renderLobbyThrottled();
+      if (p.streamReady && !wasReady) maybeOpenPlayer(); // movie already running: join in
     },
     onDone: (path) => {
       state.copy = { ...state.copy, pct: 100, done: true, path, error: null };
-      send({ t: 'progress', pct: 100 });
+      sendProgress(true);
       renderLobby();
       maybeOpenPlayer(); // joined while the movie was already playing
     },
@@ -238,18 +246,23 @@ async function startTransfer() {
       renderLobby();
     },
   });
-  state.transfer = transfer;
-  await transfer.start();
+  state.transfer = swarm;
+  await swarm.start();
+  swarm.updateMembers(room.members.map((m) => m.id));
 }
 
 function stopTransfer() {
   if (!state.transfer) return;
-  const wasHost = state.transfer instanceof window.CWTransfer.HostTransfer;
+  const wasHost = state.transfer.isHost;
   state.transfer.close();
   state.transfer = null;
   state.copy = null;
+  state.streamUrl = null;
   if (wasHost) window.circlewatch.hostClose();
 }
+
+// Streaming: the player is reading at this piece, so fetch from there first.
+window.circlewatch.onStreamNeed((piece) => state.transfer && state.transfer.need(piece));
 
 function formatDuration(seconds) {
   if (!isFinite(seconds) || seconds <= 0) return '';
@@ -339,7 +352,9 @@ $('open-room').addEventListener('click', async () => {
   if (!state.movie) return;
   try {
     await connect();
-    send({ t: 'create', name: myName(), movie: { name: state.movie.name, size: state.movie.size } });
+    const choice = document.querySelector('input[name="mode"]:checked').value; // e.g. "stream-1080p"
+    const [mode, quality] = choice.split('-');
+    send({ t: 'create', name: myName(), movie: { name: state.movie.name, size: state.movie.size, mode, quality: quality || 'original' } });
   } catch (err) {
     $('host-error').textContent = err.message;
   }
@@ -349,10 +364,14 @@ $('open-room').addEventListener('click', async () => {
 
 function memberEl(member) {
   // Show my own copy progress live instead of waiting for the server's echo.
-  const m = member.id === state.me && state.copy ? { ...member, progress: state.copy.pct } : member;
+  const m =
+    member.id === state.me && state.copy
+      ? { ...member, progress: state.copy.pct, ready: state.copy.done || (isStreaming() && state.copy.streamReady) }
+      : member;
   const li = document.createElement('li');
   li.className = 'member';
   const ready = m.progress >= 100;
+  const canStart = m.ready || ready;
   const dash = `${(RING * m.progress) / 100} ${RING}`;
   li.innerHTML = `
     <div class="ring">
@@ -363,12 +382,13 @@ function memberEl(member) {
       <div class="avatar"></div>
     </div>
     <div class="member-name"></div>
-    <div class="member-status ${ready ? 'ready' : ''}"></div>`;
+    <div class="member-status ${canStart ? 'ready' : ''}"></div>`;
   const avatar = li.querySelector('.avatar');
   avatar.style.background = m.color;
   avatar.textContent = (m.name[0] || '?').toUpperCase();
   li.querySelector('.member-name').textContent = m.id === state.me ? `${m.name} (you)` : m.name;
-  const status = ready ? 'Ready' : `${Math.floor(m.progress)}%`;
+  // Streaming: "Ready · 34%" means enough is buffered to start; the rest keeps loading.
+  const status = ready ? 'Ready' : canStart ? `Ready · ${Math.floor(m.progress)}%` : `${Math.floor(m.progress)}%`;
   li.querySelector('.member-status').textContent = m.id === state.room.hostId ? `${status} · host` : status;
 
   // The host can remove anyone else from the room.
@@ -391,13 +411,14 @@ function renderLobby() {
   const room = state.room;
   if (!room) return;
   $('lobby-title').textContent = prettyTitle(room.movie.name);
-  $('lobby-meta').textContent = formatBytes(room.movie.size);
+  const how = room.movie.mode === 'stream' ? `Streaming · ${room.movie.quality === '1080p' ? '1080p' : 'Original quality'}` : 'Download first';
+  $('lobby-meta').textContent = `${formatBytes(room.movie.size)} · ${how}`;
   $('room-code').textContent = room.code;
 
   const list = $('members');
   list.replaceChildren(...room.members.map(memberEl));
 
-  const waiting = room.members.filter((m) => m.progress < 100).length;
+  const waiting = room.members.filter((m) => !(m.ready || m.progress >= 100)).length;
   const isHost = state.me === room.hostId;
   const alone = room.members.length < 2;
   const started = !!room.playback;
@@ -407,16 +428,17 @@ function renderLobby() {
   let status;
   if (copy && copy.error) {
     status = copy.error;
-  } else if (copy && !copy.done) {
+  } else if (copy && !copy.done && !(isStreaming() && copy.streamReady)) {
     const left = ((100 - copy.pct) / 100) * room.movie.size;
     const eta = copy.bytesPerSec ? formatDuration(left / copy.bytesPerSec) : '';
+    const from = copy.peers > 1 ? ` from ${copy.peers} people` : '';
     status = copy.bytesPerSec
-      ? `Copying the movie: ${formatBytes(copy.bytesPerSec)}/s${eta ? `, ${eta}` : ''}.`
-      : 'Connecting to the host…';
+      ? `${isStreaming() ? 'Buffering' : 'Copying the movie'}: ${formatBytes(copy.bytesPerSec)}/s${from}${eta && !isStreaming() ? `, ${eta}` : ''}.`
+      : 'Connecting…';
   } else if (alone) {
     status = 'Send your friends the invite code below.';
   } else if (waiting > 0) {
-    status = `Waiting for ${waiting} ${waiting === 1 ? 'friend' : 'friends'} to finish copying the movie.`;
+    status = `Waiting for ${waiting} ${waiting === 1 ? 'friend' : 'friends'} to ${isStreaming() ? 'buffer' : 'finish copying'} the movie.`;
   } else {
     status = isHost ? 'Everyone is ready.' : 'Everyone is ready. Waiting for the host to press play.';
   }
@@ -446,6 +468,7 @@ $('play').addEventListener('click', () => {
 (async () => {
   const cfg = await window.circlewatch.config();
   state.serverUrl = cfg.serverUrl;
+  state.pieceSize = cfg.pieceSize;
   try {
     $('my-name').value = localStorage.getItem('name') || '';
   } catch {}
@@ -498,21 +521,30 @@ function memberById(id) {
   return state.room && state.room.members.find((m) => m.id === id);
 }
 
-function moviePath() {
-  if (!state.room) return null;
-  if (state.me === state.room.hostId) return state.movie && state.movie.path;
-  return state.copy && state.copy.done ? state.copy.path : null;
+function isStreaming() {
+  return !!state.room && state.room.movie.mode === 'stream';
 }
 
 function haveMovie() {
-  return !!moviePath();
+  if (!state.room) return false;
+  if (state.me === state.room.hostId) return !!state.movie;
+  return !!state.copy && (state.copy.done || (isStreaming() && state.copy.streamReady));
+}
+
+/** What the player should open: the file on disk, or (streaming) the local stream address. */
+async function moviePath() {
+  if (!haveMovie()) return null;
+  if (state.me === state.room.hostId) return state.movie.path;
+  if (state.copy.done && !isStreaming()) return state.copy.path;
+  if (!state.streamUrl) state.streamUrl = await window.circlewatch.streamUrl(state.room.movie.name);
+  return state.streamUrl;
 }
 
 async function maybeOpenPlayer() {
   if (state.playerOpen || opening || !state.room || !state.room.playback || !haveMovie()) return;
   opening = true;
   try {
-    await window.cwPlayer.open(moviePath());
+    await window.cwPlayer.open(await moviePath());
     state.playerOpen = true;
     seekCooldownUntil = 0;
     clearInterval(tickTimer);
@@ -544,6 +576,7 @@ window.cwPlayer.onClosed(() => {
 
 function actionText(pb) {
   const pos = formatTime(pb.position);
+  if (pb.action === 'pause' && pb.reason === 'buffering') return 'is catching up. Waiting a moment…';
   if (pb.action === 'pause') return `paused at ${pos}`;
   if (pb.action === 'play') return `pressed play`;
   if (pb.action === 'seek') return `jumped to ${pos}`;
@@ -583,11 +616,19 @@ async function tick() {
   if (local.duration && expectedPosition(pb, now) >= local.duration - 0.3) {
     cmd = { pause: true, speed: 1, seekTo: null, drift: 0 };
   }
+  // Streaming and out of movie: don't chase ahead into parts that haven't arrived (that
+  // only throws the buffer away); pause the room instead (see handleBuffering).
+  // (A new room action, like someone jumping, is always followed.)
+  const newAction = pb.seq !== lastSeq;
+  lastSeq = pb.seq;
+  const starving = isStreaming() && !(state.copy && state.copy.done) && (local.buffering || (cmd.drift > 0.4 && local.cached < 1.5));
+  if (starving && pb.playing && !newAction) cmd = { ...cmd, seekTo: null, speed: 1 };
   // After a jump, give the player a moment to settle before judging it again.
   if (Date.now() < seekCooldownUntil) cmd = { ...cmd, seekTo: null, speed: 1 };
   else if (cmd.seekTo != null) seekCooldownUntil = Date.now() + 1500;
 
   await window.cwPlayer.apply(cmd);
+  handleBuffering(pb, local, now, starving);
 
   if (Date.now() - lastDriftSent > 2000) {
     lastDriftSent = Date.now();
@@ -595,6 +636,33 @@ async function tick() {
   }
   state.drifts[state.me] = { drift: cmd.drift, at: Date.now() };
   updateOverlay(pb, now);
+}
+
+// Streaming: if my player runs out of movie, pause the room for everyone, and press play
+// again once enough has arrived (only if it was my buffering that paused it).
+let starvingTicks = 0;
+let lastSeq = null;
+function handleBuffering(pb, local, now, starving) {
+  if (!isStreaming() || state.me === state.room.hostId) return;
+  if (pb.playing && isRunning(pb, now)) {
+    // Count up while starving, count down slowly otherwise, so brief hiccups don't reset it.
+    starvingTicks = starving ? starvingTicks + 1 : Math.max(0, starvingTicks - 1);
+    if (starvingTicks >= 4) {
+      starvingTicks = 0;
+      // Pause where I am, so nobody has to jump back.
+      send({ t: 'control', action: 'pause', position: expectedPosition(pb, now), reason: 'buffering' });
+    }
+    return;
+  }
+  starvingTicks = 0;
+  const done = state.copy && state.copy.done;
+  // Seconds of movie ready ahead: what the player has buffered, or what has arrived in a row
+  // from where it's reading (movie size / length gives the bytes per second).
+  const bytesPerSecond = local.duration ? state.room.movie.size / local.duration : 0;
+  const aheadSecs = bytesPerSecond && state.transfer ? state.transfer.bytesAhead(local.position * bytesPerSecond) / bytesPerSecond : 0;
+  if (!pb.playing && pb.reason === 'buffering' && pb.by === state.me && (Math.max(local.cached, aheadSecs) >= 10 || done)) {
+    send({ t: 'control', action: 'play', position: pb.position });
+  }
 }
 
 function updateOverlay(pb, now) {

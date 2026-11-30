@@ -66,8 +66,25 @@
       <span id="file-name" class="file-name">Drop a movie here</span>
       <span id="file-meta" class="muted small">or click to browse your PC</span>
     </button>
+    <fieldset id="mode-picker" class="modes">
+      <legend class="muted small">How should friends get it?</legend>
+      <label class="mode">
+        <input type="radio" name="mode" value="stream-original" checked>
+        <span class="mode-title">Stream · Original</span>
+        <span class="muted small">Full quality. Start watching in a minute while the rest loads.</span>
+      </label>
+      <label class="mode">
+        <input type="radio" name="mode" value="stream-1080p">
+        <span class="mode-title">Stream · 1080p</span>
+        <span class="muted small">Your PC converts it to 1080p. Best for slower internet.</span>
+      </label>
+      <label class="mode">
+        <input type="radio" name="mode" value="download">
+        <span class="mode-title">Download first</span>
+        <span class="muted small">Everyone copies the whole movie, then you start.</span>
+      </label>
+    </fieldset>
     <div class="host-actions">
-      <p class="muted small">Big file? Open the room early so friends can start copying.</p>
       <button type="button" id="open-room" class="primary" disabled>
         Open the room
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -100,7 +117,7 @@
   <div id="toast" class="toast" role="status" hidden></div>
 
   <script src="sync.js"></script>
-  <script src="transfer.js"></script>
+  <script src="swarm.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

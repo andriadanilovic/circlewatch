@@ -61,6 +61,11 @@ class Mpv extends EventEmitter {
       '--hwdec=auto-safe',
       '--hr-seek=yes',
       '--audio-pitch-correction=yes',
+      // Streaming: read well ahead, so the sharing engine knows what to fetch next.
+      '--cache=yes',
+      '--demuxer-readahead-secs=30',
+      '--demuxer-max-bytes=512MiB',
+      '--cache-pause-wait=3',
       ...(wid !== undefined ? [`--wid=${wid}`] : []),
       ...extraArgs,
     ];
