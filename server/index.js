@@ -2,12 +2,39 @@
 // Handles room codes, who is in each room, and relays messages.
 // It never sees or carries the movie itself.
 
+const crypto = require('node:crypto');
 const { WebSocketServer } = require('ws');
+const { isValidMovie } = require('../app/videos');
 
 const PORT = Number(process.env.PORT) || 8080;
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
 const COLORS = ['#F5B84B', '#6E8BFF', '#E57AB8', '#5FD0C8', '#B48CFF', '#FF8A65', '#9CCC65', '#4FC3F7'];
 const MAX_MEMBERS = 8;
+
+// Wrong room codes allowed per address before it has to wait (stops code guessing).
+const MAX_WRONG_CODES = 10;
+const WRONG_CODE_WINDOW_MS = 10 * 60 * 1000;
+// Behind a hosting provider's proxy, the visitor's address is in X-Forwarded-For.
+const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+
+/** address -> { count, since } */
+const wrongCodes = new Map();
+
+function tooManyWrongCodes(ip) {
+  const entry = wrongCodes.get(ip);
+  if (!entry) return false;
+  if (Date.now() - entry.since > WRONG_CODE_WINDOW_MS) {
+    wrongCodes.delete(ip);
+    return false;
+  }
+  return entry.count >= MAX_WRONG_CODES;
+}
+
+function recordWrongCode(ip) {
+  const entry = wrongCodes.get(ip);
+  if (!entry || Date.now() - entry.since > WRONG_CODE_WINDOW_MS) wrongCodes.set(ip, { count: 1, since: Date.now() });
+  else entry.count++;
+}
 
 /** @type {Map<string, {code:string, hostId:string, movie:object, members:Map<string, any>}>} */
 const rooms = new Map();
@@ -17,7 +44,7 @@ function makeCode() {
   let code;
   do {
     let s = '';
-    for (let i = 0; i < 6; i++) s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    for (let i = 0; i < 6; i++) s += CODE_CHARS[crypto.randomInt(CODE_CHARS.length)];
     code = `${s.slice(0, 3)}-${s.slice(3)}`;
   } while (rooms.has(code));
   return code;
@@ -80,13 +107,10 @@ function leave(ws) {
 function handle(ws, msg) {
   switch (msg.t) {
     case 'create': {
+      const movie = { name: String((msg.movie && msg.movie.name) || '').slice(0, 200), size: Number(msg.movie && msg.movie.size) };
+      if (!isValidMovie(movie)) return send(ws, { t: 'error', msg: 'Only video files can be shared.' });
       if (ws.room) leave(ws);
-      const movie = msg.movie || {};
-      const room = {
-        code: makeCode(),
-        movie: { name: String(movie.name || 'Untitled').slice(0, 200), size: Number(movie.size) || 0 },
-        members: new Map(),
-      };
+      const room = { code: makeCode(), movie, members: new Map(), banned: new Set() };
       const me = addMember(room, ws, msg.name, 100);
       room.hostId = me.id;
       rooms.set(room.code, room);
@@ -94,9 +118,16 @@ function handle(ws, msg) {
       break;
     }
     case 'join': {
+      if (tooManyWrongCodes(ws.ip)) {
+        return send(ws, { t: 'error', msg: 'Too many wrong room codes. Wait a few minutes and try again.' });
+      }
       const code = normalizeCode(msg.code);
       const room = code && rooms.get(code);
-      if (!room) return send(ws, { t: 'error', msg: "That room code doesn't exist. Check it and try again." });
+      if (!room) {
+        recordWrongCode(ws.ip);
+        return send(ws, { t: 'error', msg: "That room code doesn't exist. Check it and try again." });
+      }
+      if (room.banned.has(ws.ip)) return send(ws, { t: 'error', msg: 'The host removed you from this room.' });
       if (room.members.size >= MAX_MEMBERS) return send(ws, { t: 'error', msg: 'That room is full.' });
       if (ws.room) leave(ws);
       const me = addMember(room, ws, msg.name, 0);
@@ -113,6 +144,17 @@ function handle(ws, msg) {
     case 'leave':
       leave(ws);
       break;
+    case 'kick': {
+      // Only the host can remove someone, and not themselves.
+      const room = ws.room;
+      if (!room || ws.member.id !== room.hostId) return;
+      const target = room.members.get(String(msg.id));
+      if (!target || target.id === room.hostId) return;
+      room.banned.add(target.ws.ip);
+      send(target.ws, { t: 'closed', reason: 'The host removed you from the room.' });
+      leave(target.ws);
+      break;
+    }
     default:
       // Anything else (connection setup, sync, chat) is relayed: to one member if `to`
       // is set, otherwise to everyone else in the room.
@@ -128,7 +170,9 @@ function handle(ws, msg) {
 
 const wss = new WebSocketServer({ port: PORT, maxPayload: 64 * 1024 });
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  const forwarded = TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  ws.ip = forwarded || req.socket.remoteAddress;
   ws.isAlive = true;
   ws.on('pong', () => (ws.isAlive = true));
   ws.on('message', (data) => {
@@ -145,6 +189,7 @@ wss.on('connection', (ws) => {
 
 // Drop connections that silently died (closed laptop, lost Wi-Fi).
 setInterval(() => {
+  for (const ip of wrongCodes.keys()) tooManyWrongCodes(ip); // forgets expired entries
   for (const ws of wss.clients) {
     if (!ws.isAlive) {
       ws.terminate();

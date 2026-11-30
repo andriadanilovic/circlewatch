@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { MovieReader, MovieWriter } = require('./fileio');
+const { VIDEO_EXTENSIONS, isValidMovie } = require('./videos');
 
 const reader = new MovieReader();
 let writer = null; // created once the app is ready (needs the Videos folder path)
@@ -9,8 +10,6 @@ const pickedPaths = new Set(); // only files the user chose may be hosted
 
 // The room server address. Replaced with the hosted server once it's deployed.
 const SERVER_URL = process.env.CIRCLEWATCH_SERVER || 'ws://localhost:8080';
-
-const VIDEO_EXTENSIONS = ['mkv', 'mp4', 'm4v', 'mov', 'avi', 'webm', 'ts', 'm2ts', 'wmv'];
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -34,8 +33,12 @@ function createWindow() {
 async function describeFile(filePath) {
   const stat = await fs.stat(filePath);
   if (!stat.isFile()) throw new Error('Not a file');
+  const movie = { path: filePath, name: path.basename(filePath), size: stat.size };
+  if (!isValidMovie(movie)) {
+    return { error: `Only video files can be shared (${VIDEO_EXTENSIONS.slice(0, 6).join(', ')}, …).` };
+  }
   pickedPaths.add(filePath);
-  return { path: filePath, name: path.basename(filePath), size: stat.size };
+  return movie;
 }
 
 // ---- Host: read pieces of the hosted movie ----
@@ -62,10 +65,7 @@ ipcMain.handle('pick-movie', async (event) => {
   const result = await dialog.showOpenDialog(win, {
     title: 'Choose a movie',
     properties: ['openFile'],
-    filters: [
-      { name: 'Videos', extensions: VIDEO_EXTENSIONS },
-      { name: 'All files', extensions: ['*'] },
-    ],
+    filters: [{ name: 'Videos', extensions: VIDEO_EXTENSIONS }],
   });
   if (result.canceled || !result.filePaths[0]) return null;
   return describeFile(result.filePaths[0]);

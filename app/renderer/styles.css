@@ -168,3 +168,15 @@ p { margin: 0; }
   background: #16161b; border: 1px solid var(--border); border-radius: 12px;
   padding: 10px 16px; font-size: 14px;
 }
+
+/* Host-only "remove from room" button on a friend's avatar */
+.remove-btn {
+  position: absolute; top: 0; right: 0;
+  width: 28px; height: 28px; border-radius: 14px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: #16161b; border: 1px solid var(--border-strong); color: var(--muted);
+  opacity: 0; transition: opacity 0.15s;
+}
+.remove-btn svg { width: 14px; height: 14px; }
+.member:hover .remove-btn, .remove-btn:focus-visible { opacity: 1; }
+.remove-btn:hover { color: var(--error); border-color: var(--error); }

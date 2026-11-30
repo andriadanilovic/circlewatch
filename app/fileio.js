@@ -3,6 +3,7 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { isValidMovie } = require('./videos');
 
 // Keep only a safe file name: no folders, no characters Windows refuses.
 function safeFileName(name) {
@@ -54,6 +55,10 @@ class MovieWriter {
   /** @returns {{offset:number, done:boolean, path:string}} */
   async open(name, size) {
     await this.close();
+    // Only ever save video files. A program or document disguised as "the movie" is refused.
+    if (!isValidMovie({ name: safeFileName(name), size: Number(size) })) {
+      throw new Error("The host is sharing a file that isn't a video, so it was not downloaded.");
+    }
     await fs.mkdir(this.folder, { recursive: true });
     this.size = Number(size);
     this.finalPath = path.join(this.folder, safeFileName(name));
@@ -76,6 +81,7 @@ class MovieWriter {
 
   async write(data) {
     if (!this.handle) throw new Error('No download is open');
+    if (this.written + data.byteLength > this.size) throw new Error('Received more data than the movie size');
     const buf = Buffer.from(data.buffer ? data.buffer : data, data.byteOffset || 0, data.byteLength);
     await this.handle.write(buf, 0, buf.length, this.written);
     this.written += buf.length;

@@ -42,3 +42,11 @@ npm test
 - `app/`: the Electron desktop app (`main.js` = window and file access, `renderer/` = the screens)
 - `server/`: the small room server (room codes, members, message relay; never carries the movie)
 - `test/`: tests
+
+## Safety
+
+- Nothing received from another PC is ever run. Friends' apps only save the one movie file, and only if it's a video (`.mkv`, `.mp4`, …); anything else is refused.
+- The host's app only reads the one file the host picked. Nobody can browse anyone's PC.
+- The direct PC-to-PC connection is always encrypted (WebRTC).
+- The room server limits wrong room-code guesses (10 per 10 minutes per address).
+- The host can remove someone from the room; they can't rejoin that room.

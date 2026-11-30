@@ -84,13 +84,44 @@ async function waitForServer(tries = 50) {
     assert.equal(relayed.from, joined.you);
     console.log('ok  other messages are relayed to the room');
 
+    const sneaky = await client();
+    sneaky.send2({ t: 'create', name: 'X', movie: { name: 'totally-a-movie.exe', size: 1000 } });
+    assert.match((await sneaky.next((m) => m.t === 'error')).msg, /video/);
+    sneaky.send2({ t: 'create', name: 'X', movie: { name: 'film.mkv', size: -5 } });
+    assert.equal((await sneaky.next((m) => m.t === 'error')).t, 'error');
+    console.log('ok  rooms for non-video files are refused');
+
+    const pest = await client();
+    pest.send2({ t: 'join', code, name: 'Pest' });
+    const pestJoined = await pest.next((m) => m.t === 'joined');
+    friend.send2({ t: 'kick', id: pestJoined.you }); // not the host: ignored
+    host.send2({ t: 'kick', id: created.you }); // host can't kick themselves
+    host.send2({ t: 'kick', id: pestJoined.you });
+    assert.match((await pest.next((m) => m.t === 'closed')).reason, /removed/);
+    const afterKick = await host.next((m) => m.t === 'room' && m.room.members.length === 2);
+    assert.deepEqual(afterKick.room.members.map((m) => m.name), ['Host', 'Marko']);
+    console.log('ok  only the host can remove someone');
+
     host.close();
     const closed = await friend.next((m) => m.t === 'closed');
     assert.ok(closed.reason);
     console.log('ok  room closes when the host leaves');
 
-    friend.close();
-    bad.close();
+    // Code guessing: after 10 wrong codes in total (1 above + 9 here) the address must wait,
+    // even if the next guess would be right.
+    const guesser = await client();
+    for (let i = 0; i < 9; i++) {
+      guesser.send2({ t: 'join', code: `ZZZ-ZZ${i + 2}`, name: 'G' });
+      assert.match((await guesser.next((m) => m.t === 'error')).msg, /doesn't exist/);
+    }
+    guesser.send2({ t: 'create', name: 'H2', movie: { name: 'a.mp4', size: 10 } });
+    const room2 = (await guesser.next((m) => m.t === 'joined')).room.code;
+    const late = await client();
+    late.send2({ t: 'join', code: room2, name: 'Late' });
+    assert.match((await late.next((m) => m.t === 'error')).msg, /Too many wrong/);
+    console.log('ok  too many wrong codes blocks further tries');
+
+    for (const c of [friend, bad, sneaky, pest, guesser, late]) c.close();
     console.log('\nAll server tests passed.');
   } finally {
     server.kill();

@@ -58,6 +58,14 @@ const { safeFileName, MovieReader, MovieWriter } = require('../app/fileio');
     assert.equal((await w.finish()).ok, false);
     console.log('ok  incomplete copy is reported, not renamed');
 
+    await assert.rejects(new MovieWriter(outDir).open('setup.exe', 1000), /isn't a video/);
+    await assert.rejects(new MovieWriter(outDir).open('movie.mkv.exe', 1000), /isn't a video/);
+    w = new MovieWriter(outDir);
+    await w.open('Tiny.mp4', 10);
+    await assert.rejects(w.write(new Uint8Array(11)), /more data/);
+    await w.close();
+    console.log('ok  non-video files and oversized data are refused');
+
     await reader.close();
     console.log('\nAll file tests passed.');
   } finally {

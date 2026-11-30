@@ -113,7 +113,8 @@ function onMessage(msg) {
       toast(msg.reason || 'The room was closed.');
       break;
     case 'error':
-      $('start-error').textContent = msg.msg;
+      // Show it on whichever screen the person is looking at.
+      $($('screen-host').hidden ? 'start-error' : 'host-error').textContent = msg.msg;
       break;
   }
 }
@@ -234,6 +235,11 @@ $('back').addEventListener('click', () => {
 
 function setMovie(file) {
   if (!file) return;
+  if (file.error) {
+    $('host-error').textContent = file.error;
+    return;
+  }
+  $('host-error').textContent = '';
   state.movie = file;
   $('file-name').textContent = file.name;
   $('file-meta').textContent = `${formatBytes(file.size)} · click to choose another file`;
@@ -296,6 +302,20 @@ function memberEl(member) {
   li.querySelector('.member-name').textContent = m.id === state.me ? `${m.name} (you)` : m.name;
   const status = ready ? 'Ready' : `${Math.floor(m.progress)}%`;
   li.querySelector('.member-status').textContent = m.id === state.room.hostId ? `${status} · host` : status;
+
+  // The host can remove anyone else from the room.
+  if (state.me === state.room.hostId && m.id !== state.me) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'remove-btn';
+    remove.setAttribute('aria-label', `Remove ${m.name} from the room`);
+    remove.title = `Remove ${m.name}`;
+    remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    remove.addEventListener('click', () => {
+      if (confirm(`Remove ${m.name} from the room? They won't be able to rejoin it.`)) send({ t: 'kick', id: m.id });
+    });
+    li.querySelector('.ring').append(remove);
+  }
   return li;
 }
 
