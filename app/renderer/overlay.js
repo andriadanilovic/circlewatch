@@ -34,8 +34,9 @@ function renderView() {
       ? `All ${view.total} in sync`
       : `${view.inSync} of ${view.total} in sync`;
 
-  $('icon-play').hidden = view.running;
-  $('icon-pause').hidden = !view.running;
+  // (SVG icons have no .hidden property, so toggle the attribute itself.)
+  $('icon-play').toggleAttribute('hidden', view.running);
+  $('icon-pause').toggleAttribute('hidden', !view.running);
   $('toggle').setAttribute('aria-label', view.running ? 'Pause for everyone' : 'Play for everyone');
 
   const cd = $('countdown');
@@ -56,8 +57,8 @@ function renderTime() {
   s.setAttribute('aria-valuemax', String(Math.round(duration)));
   s.setAttribute('aria-valuenow', String(Math.round(pos)));
   s.setAttribute('aria-valuetext', formatTime(pos));
-  $('vol-wave').hidden = local.muted;
-  $('vol-x').hidden = !local.muted;
+  $('vol-wave').toggleAttribute('hidden', local.muted);
+  $('vol-x').toggleAttribute('hidden', !local.muted);
   if (document.activeElement !== $('volume')) $('volume').value = String(Math.round(local.volume));
 }
 

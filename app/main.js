@@ -58,14 +58,8 @@ ipcMain.on('overlay-view', (_e, view) => player.sendToOverlay('view', view));
 ipcMain.on('overlay-toast', (_e, text) => player.sendToOverlay('toast', text));
 // Clicks and keys in the overlay go to the main screen, which shares them with the room.
 ipcMain.on('overlay-action', (_e, action) => {
-  if (action && action.type === 'fullscreen') {
-    mainWin.setFullScreen(!mainWin.isFullScreen());
-    return;
-  }
-  if (action && action.type === 'exit-fullscreen') {
-    if (mainWin.isFullScreen()) mainWin.setFullScreen(false);
-    return;
-  }
+  if (action && action.type === 'fullscreen') return player.toggleFullScreen();
+  if (action && action.type === 'exit-fullscreen') return player.toggleFullScreen(false);
   if (mainWin) mainWin.webContents.send('player-action', action);
 });
 

@@ -1,7 +1,9 @@
-// The playing screen: mpv draws the movie inside the main window, and a see-through
-// "overlay" window on top of it shows CircleWatch's own controls.
+// The playing screen. mpv draws the movie into its own plain "video window" (a window with no
+// web page in it: on Windows a web page's drawing layer would sit on top of the video and hide
+// it). A see-through "overlay" window floats over the video window with CircleWatch's controls.
+// The main window is hidden while the movie plays and comes back afterwards.
 
-const { BrowserWindow } = require('electron');
+const { BaseWindow, BrowserWindow } = require('electron');
 const path = require('node:path');
 const { Mpv } = require('./mpv');
 
@@ -16,6 +18,7 @@ function nativeWindowId(win) {
 class Player {
   constructor(mainWin) {
     this.mainWin = mainWin;
+    this.videoWin = null;
     this.mpv = null;
     this.overlay = null;
     this.state = { position: 0, paused: true, speed: 1, duration: 0, eof: false, volume: 100, muted: false };
@@ -36,7 +39,8 @@ class Player {
       if (this.mpv === mpv) this.close();
     });
     const extraArgs = process.env.CIRCLEWATCH_MPV_ARGS ? process.env.CIRCLEWATCH_MPV_ARGS.split(' ') : [];
-    await mpv.start({ wid: nativeWindowId(this.mainWin), extraArgs });
+    this.openVideoWindow();
+    await mpv.start({ wid: nativeWindowId(this.videoWin), extraArgs });
     for (const prop of ['time-pos', 'pause', 'speed', 'duration', 'eof-reached', 'volume', 'mute']) await mpv.observe(prop);
     await mpv.command('loadfile', filePath);
     this.openOverlay();
@@ -106,8 +110,37 @@ class Player {
     return null;
   }
 
-  openOverlay() {
+  openVideoWindow() {
     const main = this.mainWin;
+    const video = new BaseWindow({
+      ...main.getBounds(),
+      minWidth: 640,
+      minHeight: 360,
+      title: 'CircleWatch',
+      backgroundColor: '#000000',
+      autoHideMenuBar: true,
+      show: true,
+    });
+    this.videoWin = video;
+    if (main.isMaximized()) video.maximize();
+    main.hide();
+    // Closing the video window takes you back to the lobby ("Back to the movie" rejoins).
+    video.on('closed', () => {
+      if (this.videoWin === video) {
+        this.videoWin = null;
+        this.close();
+      }
+    });
+  }
+
+  toggleFullScreen(force) {
+    const video = this.videoWin;
+    if (!video) return;
+    video.setFullScreen(typeof force === 'boolean' ? force : !video.isFullScreen());
+  }
+
+  openOverlay() {
+    const main = this.videoWin;
     this.overlay = new BrowserWindow({
       parent: main,
       transparent: true,
@@ -141,7 +174,7 @@ class Player {
 
   placeOverlay() {
     if (!this.overlay || this.overlay.isDestroyed()) return;
-    this.overlay.setBounds(this.mainWin.getContentBounds());
+    if (this.videoWin) this.overlay.setBounds(this.videoWin.getContentBounds());
   }
 
   sendToOverlay(channel, data) {
@@ -151,16 +184,20 @@ class Player {
   async close() {
     clearInterval(this.pushTimer);
     this.pushTimer = null;
-    for (const ev of ['move', 'resize', 'enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize', 'restore']) {
-      this.mainWin.removeListener(ev, this.follow);
-    }
     if (this.overlay && !this.overlay.isDestroyed()) this.overlay.destroy();
     this.overlay = null;
     const mpv = this.mpv;
     this.mpv = null;
     if (mpv) await mpv.quit();
+    const video = this.videoWin;
+    this.videoWin = null;
+    if (video && !video.isDestroyed()) {
+      // Put the main window back where the video window was.
+      if (!this.mainWin.isDestroyed() && !video.isFullScreen()) this.mainWin.setBounds(video.getBounds());
+      video.destroy();
+    }
     if (!this.mainWin.isDestroyed()) {
-      if (this.mainWin.isFullScreen()) this.mainWin.setFullScreen(false);
+      this.mainWin.show();
       this.mainWin.webContents.send('player-closed');
     }
   }
