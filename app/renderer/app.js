@@ -12,6 +12,9 @@ const state = {
   transfer: null, // HostTransfer or FriendTransfer while in a room
   copy: null, // friend's copy status: { pct, bytesPerSec, done, path, error }
   lastProgressSent: 0,
+  clock: new window.CWSync.ClockSync(),
+  playerOpen: false,
+  drifts: {}, // memberId -> { drift, at }  (how far each PC is from the room's timeline)
 };
 
 // ---------- helpers ----------
@@ -61,6 +64,7 @@ function connect() {
     const ws = new WebSocket(state.serverUrl);
     ws.onopen = () => {
       state.ws = ws;
+      startClockSync();
       resolve(ws);
     };
     ws.onerror = () => reject(new Error("Can't reach the CircleWatch server. Check your internet and try again."));
@@ -93,8 +97,10 @@ function onMessage(msg) {
     case 'joined':
       state.me = msg.you;
       state.room = msg.room;
+      state.drifts = {};
       renderLobby();
       show('lobby');
+      maybeOpenPlayer();
       startTransfer().catch((err) => {
         state.copy = { ...(state.copy || {}), error: err.message || 'Could not start copying the movie.' };
         renderLobby();
@@ -104,6 +110,15 @@ function onMessage(msg) {
       state.room = msg.room;
       if (state.transfer && state.transfer.keepOnly) state.transfer.keepOnly(msg.room.members.map((m) => m.id));
       renderLobby();
+      break;
+    case 'time':
+      onTimeReply(msg);
+      break;
+    case 'playback':
+      onPlayback(msg);
+      break;
+    case 'sync':
+      state.drifts[msg.from] = { drift: Number(msg.drift) || 0, at: Date.now() };
       break;
     case 'signal':
       if (state.transfer && msg.data) state.transfer.onSignal(msg.from, msg.data).catch(() => {});
@@ -121,6 +136,7 @@ function onMessage(msg) {
 
 function leaveRoom(notifyServer = true) {
   if (notifyServer) send({ t: 'leave' });
+  closePlayer();
   stopTransfer();
   state.room = null;
   state.me = null;
@@ -164,6 +180,7 @@ async function startTransfer() {
       state.copy = { ...state.copy, pct: 100, done: true, path, error: null };
       send({ t: 'progress', pct: 100 });
       renderLobby();
+      maybeOpenPlayer(); // joined while the movie was already playing
     },
     onError: (message) => {
       state.copy = { ...state.copy, error: message };
@@ -332,7 +349,9 @@ function renderLobby() {
   const waiting = room.members.filter((m) => m.progress < 100).length;
   const isHost = state.me === room.hostId;
   const alone = room.members.length < 2;
-  $('play').disabled = !isHost || waiting > 0 || alone;
+  const started = !!room.playback;
+  $('play-label').textContent = started ? 'Back to the movie' : 'Play when ready';
+  $('play').disabled = started ? !haveMovie() : !isHost || waiting > 0 || alone;
   const copy = state.copy;
   let status;
   if (copy && copy.error) {
@@ -366,7 +385,8 @@ $('copy-code').addEventListener('click', async () => {
 });
 
 $('play').addEventListener('click', () => {
-  toast('Playback arrives in step 3.');
+  if (state.room && state.room.playback) maybeOpenPlayer(); // rejoin a movie in progress
+  else send({ t: 'control', action: 'start' });
 });
 
 // ---------- startup ----------
@@ -384,3 +404,173 @@ $('play').addEventListener('click', () => {
   });
   show('start');
 })();
+
+// ---------- synced playback ----------
+
+const { correction, expectedPosition, isRunning, formatTime } = window.CWSync;
+const TICK_MS = 250;
+let tickTimer = null;
+let clockTimer = null;
+let seekCooldownUntil = 0;
+let lastDriftSent = 0;
+let opening = false;
+
+// Clock sync: a burst of pings when connecting, then one every 10 seconds.
+function startClockSync() {
+  clearInterval(clockTimer);
+  state.clock = new window.CWSync.ClockSync();
+  let burst = 0;
+  const ping = () => send({ t: 'time', id: performance.now() });
+  const burstTimer = setInterval(() => {
+    ping();
+    if (++burst >= 6) clearInterval(burstTimer);
+  }, 150);
+  clockTimer = setInterval(ping, 10000);
+}
+
+function onTimeReply(msg) {
+  // `id` is the local send time (performance.now keeps ticking smoothly even if the PC clock changes).
+  const sentAt = Number(msg.id);
+  if (!isFinite(sentAt)) return;
+  const receivedAt = performance.now();
+  // Convert to wall-clock based offset: serverNow() = Date.now() + offset.
+  const wallShift = Date.now() - receivedAt;
+  state.clock.addSample(sentAt + wallShift, msg.now, receivedAt + wallShift);
+}
+
+const serverNow = () => state.clock.serverNow();
+
+function memberById(id) {
+  return state.room && state.room.members.find((m) => m.id === id);
+}
+
+function moviePath() {
+  if (!state.room) return null;
+  if (state.me === state.room.hostId) return state.movie && state.movie.path;
+  return state.copy && state.copy.done ? state.copy.path : null;
+}
+
+function haveMovie() {
+  return !!moviePath();
+}
+
+async function maybeOpenPlayer() {
+  if (state.playerOpen || opening || !state.room || !state.room.playback || !haveMovie()) return;
+  opening = true;
+  try {
+    await window.cwPlayer.open(moviePath());
+    state.playerOpen = true;
+    seekCooldownUntil = 0;
+    clearInterval(tickTimer);
+    tickTimer = setInterval(tick, TICK_MS);
+    tick();
+  } catch (err) {
+    toast(`Couldn't open the player: ${err.message || err}`);
+  } finally {
+    opening = false;
+  }
+}
+
+function closePlayer() {
+  clearInterval(tickTimer);
+  tickTimer = null;
+  if (state.playerOpen) {
+    state.playerOpen = false;
+    window.cwPlayer.close();
+  }
+}
+
+// The player window closed by itself (e.g. the video failed to play).
+window.cwPlayer.onClosed(() => {
+  if (!state.playerOpen) return;
+  state.playerOpen = false;
+  clearInterval(tickTimer);
+  renderLobby();
+});
+
+function actionText(pb) {
+  const pos = formatTime(pb.position);
+  if (pb.action === 'pause') return `paused at ${pos}`;
+  if (pb.action === 'play') return `pressed play`;
+  if (pb.action === 'seek') return `jumped to ${pos}`;
+  return null;
+}
+
+function onPlayback(msg) {
+  if (!state.room) return;
+  const previous = state.room.playback;
+  state.room.playback = msg.playback;
+  if (!msg.playback) {
+    // The host ended the movie: back to the lobby.
+    closePlayer();
+    renderLobby();
+    if (previous) toast('The host ended the movie.');
+    return;
+  }
+  seekCooldownUntil = 0; // apply the new state right away
+  const pb = msg.playback;
+  const who = memberById(pb.by);
+  const text = actionText(pb);
+  if (who && pb.by !== state.me && text) window.cwPlayer.toast({ text: `${who.name} ${text}`, member: who });
+  renderLobby();
+  if (!state.playerOpen) maybeOpenPlayer();
+  else tick();
+}
+
+async function tick() {
+  if (!state.playerOpen || !state.room || !state.room.playback) return;
+  const pb = state.room.playback;
+  const local = await window.cwPlayer.read();
+  if (!local) return;
+  const now = serverNow();
+  let cmd = correction(pb, now, { position: local.position, paused: local.paused });
+
+  // Past the end of the movie: just stay paused at the end.
+  if (local.duration && expectedPosition(pb, now) >= local.duration - 0.3) {
+    cmd = { pause: true, speed: 1, seekTo: null, drift: 0 };
+  }
+  // After a jump, give the player a moment to settle before judging it again.
+  if (Date.now() < seekCooldownUntil) cmd = { ...cmd, seekTo: null, speed: 1 };
+  else if (cmd.seekTo != null) seekCooldownUntil = Date.now() + 1500;
+
+  await window.cwPlayer.apply(cmd);
+
+  if (Date.now() - lastDriftSent > 2000) {
+    lastDriftSent = Date.now();
+    send({ t: 'sync', drift: cmd.drift });
+  }
+  state.drifts[state.me] = { drift: cmd.drift, at: Date.now() };
+  updateOverlay(pb, now);
+}
+
+function updateOverlay(pb, now) {
+  const members = state.room.members;
+  const fresh = (d) => d && Date.now() - d.at < 5000 && Math.abs(d.drift) < 0.3;
+  const countdown = pb.playing && now < pb.at && pb.action === 'start' ? Math.ceil((pb.at - now) / 1000) : null;
+  window.cwPlayer.updateOverlay({
+    title: prettyTitle(state.room.movie.name),
+    members: members.map(({ id, name, color }) => ({ id, name, color })),
+    running: pb.playing,
+    countdown,
+    inSync: members.filter((m) => fresh(state.drifts[m.id])).length,
+    total: members.length,
+    connected: !!state.ws,
+  });
+}
+
+// Controls pressed in the player: shared with the whole room.
+window.cwPlayer.onAction((action) => {
+  const pb = state.room && state.room.playback;
+  if (!pb || !action) return;
+  const now = serverNow();
+  const here = expectedPosition(pb, now);
+  if (action.type === 'toggle') {
+    send(pb.playing ? { t: 'control', action: 'pause', position: here } : { t: 'control', action: 'play', position: pb.position });
+  } else if (action.type === 'seek') {
+    send({ t: 'control', action: 'seek', position: Math.max(0, Number(action.position) || 0) });
+  } else if (action.type === 'skip') {
+    send({ t: 'control', action: 'seek', position: Math.max(0, here + (Number(action.by) || 0)) });
+  } else if (action.type === 'leave') {
+    leaveRoom();
+  }
+});

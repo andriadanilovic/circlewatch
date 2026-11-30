@@ -1,0 +1,97 @@
+:root {
+  --text: #e6e6ea;
+  --muted: #a3a3ae;
+  --faint: #8a8a95;
+  --bar: rgba(0, 0, 0, 0.55);
+  --surface: rgba(22, 22, 27, 0.92);
+  --border: #2e2e36;
+  --green: #7ee2a8;
+  --amber: #f5b84b;
+  --blue: #8fa6ff;
+  --primary-bg: #2b3878;
+  --primary-border: #4a5cb0;
+  --primary-text: #edeffa;
+  --track: rgba(255, 255, 255, 0.18);
+  --scrub: #c9cbe0; /* soft, not pure white */
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0; height: 100%;
+  background: transparent; /* the movie shows through */
+  color: var(--text);
+  font-family: "Segoe UI Variable", "Segoe UI", Inter, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+svg .fill { fill: currentColor; stroke: none; }
+
+/* Bars fade away while the movie plays and the mouse is still. */
+.bar { position: fixed; left: 0; right: 0; background: var(--bar); transition: opacity 0.3s; }
+body.idle .bar { opacity: 0; pointer-events: none; }
+body.idle { cursor: none; }
+
+.top { top: 0; padding: 18px 24px; display: flex; justify-content: space-between; align-items: center; }
+.title-group { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.title { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50vw; }
+.badge { display: flex; align-items: center; gap: 8px; background: #16161b; border-radius: 8px; padding: 6px 10px; font-size: 13px; white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 4px; background: var(--muted); }
+.badge.ok .dot { background: var(--green); }
+.badge.warn .dot { background: var(--amber); }
+.top-right { display: flex; align-items: center; gap: 12px; }
+.avatars { display: flex; }
+.avatar {
+  width: 32px; height: 32px; border-radius: 50%; border: 2px solid #000; margin-left: -8px;
+  display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: #111;
+}
+.avatar:first-child { margin-left: 0; }
+
+.icon-btn {
+  width: 44px; height: 44px; border-radius: 22px; border: none; background: transparent; color: #c9c9d1;
+  display: flex; align-items: center; justify-content: center;
+}
+.icon-btn:hover { background: rgba(255, 255, 255, 0.08); }
+.icon-btn.outline { border: 1px solid var(--border); }
+
+.bottom { bottom: 0; padding: 16px 24px 20px; display: flex; flex-direction: column; gap: 12px; }
+.scrubber { position: relative; height: 18px; display: flex; align-items: center; cursor: pointer; }
+.track { width: 100%; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
+.fill { height: 100%; width: 0; background: var(--scrub); }
+.knob { position: absolute; top: 2px; width: 14px; height: 14px; margin-left: -7px; border-radius: 7px; background: var(--scrub); left: 0; }
+.hover-time {
+  position: absolute; bottom: 24px; transform: translateX(-50%);
+  background: var(--surface); border-radius: 6px; padding: 4px 8px; font-size: 12px;
+}
+
+.controls { display: flex; align-items: center; gap: 12px; }
+.play-btn {
+  width: 52px; height: 52px; border-radius: 26px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--primary-bg); border: 1px solid var(--primary-border); color: var(--primary-text);
+}
+.play-btn:hover { background: #33428c; }
+.time { font-size: 14px; color: #c9c9d1; font-variant-numeric: tabular-nums; margin-left: 4px; }
+.faint { color: var(--faint); }
+.spacer { flex: 1; }
+.volume { display: flex; align-items: center; }
+.volume input { width: 90px; accent-color: var(--scrub); }
+
+.countdown {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  font-size: 120px; font-weight: 700; color: var(--text); text-shadow: 0 4px 24px rgba(0, 0, 0, 0.6);
+}
+.toast {
+  position: fixed; left: 50%; top: 46%; transform: translate(-50%, -50%);
+  background: var(--surface); border-radius: 14px; padding: 12px 18px; font-size: 14px;
+  display: flex; align-items: center; gap: 10px;
+}
+.toast .avatar { width: 22px; height: 22px; font-size: 11px; border: none; margin: 0; }

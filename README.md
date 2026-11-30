@@ -7,7 +7,8 @@ Watch movies together, each on your own PC, in full quality. One person hosts a 
 - [x] Step 1: Start → Host → Lobby screens, room codes, joining
 - [x] Step 2: copy the movie from the host to friends (direct PC-to-PC), with progress rings.
   Friends' copies are saved in `Videos/CircleWatch` and resume if interrupted.
-- [ ] Step 3: synced playback with mpv (play, pause, seek, drift correction)
+- [x] Step 3: synced playback with mpv: 3-second countdown, anyone can play/pause/seek for everyone,
+  automatic drift correction (small drifts: slight speed change; over 0.6 s: jump)
 - [ ] Step 4: sidebar with chat and sync status
 - [ ] Step 5: Windows/Mac installers built automatically on GitHub
 
@@ -25,6 +26,9 @@ Start the room server in one terminal:
 npm run server
 ```
 
+For playback you also need [mpv](https://mpv.io/installation/): either installed on your PC,
+or `mpv.exe` (Windows) placed in `vendor/mpv/`. The installer (step 5) will bundle it.
+
 Start the app in another (run it twice to try hosting and joining on one PC):
 
 ```bash
@@ -36,6 +40,11 @@ Run the server tests:
 ```bash
 npm test
 ```
+
+## Player shortcuts
+
+Space or K: play/pause for everyone · ← →: jump 10 s · F or double-click: full screen ·
+Esc: leave full screen · M: mute · ↑ ↓: volume · C: subtitles
 
 ## Layout
 

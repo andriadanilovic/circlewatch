@@ -68,6 +68,7 @@ function roomView(room) {
     code: room.code,
     hostId: room.hostId,
     movie: room.movie,
+    playback: room.playback,
     members: [...room.members.values()].map(({ id, name, color, progress }) => ({ id, name, color, progress })),
   };
 }
@@ -110,7 +111,7 @@ function handle(ws, msg) {
       const movie = { name: String((msg.movie && msg.movie.name) || '').slice(0, 200), size: Number(msg.movie && msg.movie.size) };
       if (!isValidMovie(movie)) return send(ws, { t: 'error', msg: 'Only video files can be shared.' });
       if (ws.room) leave(ws);
-      const room = { code: makeCode(), movie, members: new Map(), banned: new Set() };
+      const room = { code: makeCode(), movie, members: new Map(), banned: new Set(), playback: null };
       const me = addMember(room, ws, msg.name, 100);
       room.hostId = me.id;
       rooms.set(room.code, room);
@@ -133,6 +134,41 @@ function handle(ws, msg) {
       const me = addMember(room, ws, msg.name, 0);
       send(ws, { t: 'joined', you: me.id, room: roomView(room) });
       broadcastRoom(room);
+      break;
+    }
+    case 'time':
+      // Clock sync: the app measures its offset to this clock to play in step with everyone.
+      send(ws, { t: 'time', id: msg.id, now: Date.now() });
+      break;
+    case 'control': {
+      const room = ws.room;
+      if (!room) return;
+      const now = Date.now();
+      const position = Math.max(0, Number(msg.position) || 0);
+      const by = ws.member.id;
+      const pb = room.playback;
+      if (msg.action === 'start') {
+        // Only the host starts the movie; everyone gets a 3-second countdown.
+        if (by !== room.hostId) return;
+        room.playback = { playing: true, position: 0, at: now + 3000, action: 'start', by, seq: 1 };
+      } else if (!pb) {
+        return; // play/pause/seek only after the movie has started
+      } else if (msg.action === 'play') {
+        // Small lead time so every PC starts at the same moment.
+        room.playback = { playing: true, position, at: now + 400, action: 'play', by, seq: pb.seq + 1 };
+      } else if (msg.action === 'pause') {
+        room.playback = { playing: false, position, at: now, action: 'pause', by, seq: pb.seq + 1 };
+      } else if (msg.action === 'seek') {
+        room.playback = { playing: pb.playing, position, at: now + (pb.playing ? 400 : 0), action: 'seek', by, seq: pb.seq + 1 };
+      } else if (msg.action === 'stop') {
+        if (by !== room.hostId) return;
+        room.playback = null;
+        broadcast(room, { t: 'playback', playback: null, by });
+        return;
+      } else {
+        return;
+      }
+      broadcast(room, { t: 'playback', playback: room.playback });
       break;
     }
     case 'progress': {

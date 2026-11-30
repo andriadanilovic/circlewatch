@@ -20,3 +20,16 @@ contextBridge.exposeInMainWorld('circlewatch', {
   },
   showInFolder: (filePath) => ipcRenderer.invoke('show-in-folder', filePath),
 });
+
+// Playback: the main screen keeps the movie in sync with the room.
+contextBridge.exposeInMainWorld('cwPlayer', {
+  open: (filePath) => ipcRenderer.invoke('player-open', filePath),
+  close: () => ipcRenderer.invoke('player-close'),
+  read: () => ipcRenderer.invoke('player-read'),
+  apply: (cmd) => ipcRenderer.invoke('player-apply', cmd),
+  local: (action, value) => ipcRenderer.invoke('player-local', action, value),
+  updateOverlay: (view) => ipcRenderer.send('overlay-view', view),
+  toast: (text) => ipcRenderer.send('overlay-toast', text),
+  onAction: (fn) => ipcRenderer.on('player-action', (_e, action) => fn(action)),
+  onClosed: (fn) => ipcRenderer.on('player-closed', () => fn()),
+});

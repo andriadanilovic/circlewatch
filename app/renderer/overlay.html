@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
+  <title>CircleWatch player</title>
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <header class="bar top">
+    <div class="title-group">
+      <div id="title" class="title"></div>
+      <div id="sync-badge" class="badge"><span class="dot"></span><span id="sync-text">Connecting…</span></div>
+    </div>
+    <div class="top-right">
+      <div id="avatars" class="avatars"></div>
+      <button type="button" id="leave" class="icon-btn outline" aria-label="Leave the room" title="Leave the room">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="M10 17l-5-5 5-5M5 12h11"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="countdown" class="countdown" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <footer class="bar bottom">
+    <div id="scrubber" class="scrubber" role="slider" tabindex="0" aria-label="Movie position" aria-valuemin="0">
+      <div class="track"><div id="fill" class="fill"></div></div>
+      <div id="knob" class="knob"></div>
+      <div id="hover-time" class="hover-time" hidden></div>
+    </div>
+    <div class="controls">
+      <button type="button" id="toggle" class="play-btn" aria-label="Play for everyone">
+        <svg id="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>
+        <svg id="icon-pause" viewBox="0 0 24 24" aria-hidden="true" hidden><rect class="fill" x="6" y="4" width="4" height="16" rx="1"/><rect class="fill" x="14" y="4" width="4" height="16" rx="1"/></svg>
+      </button>
+      <div class="time"><span id="time-now">0:00</span> <span class="faint">/ <span id="time-total">0:00</span></span></div>
+      <div class="spacer"></div>
+      <button type="button" id="subs" class="icon-btn" aria-label="Subtitles" title="Subtitles (C)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 13h4M13 13h4M7 16h7"/></svg>
+      </button>
+      <div class="volume">
+        <button type="button" id="mute" class="icon-btn" aria-label="Mute" title="Mute (M)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path id="vol-wave" d="M15.5 8.5a5 5 0 0 1 0 7"/><path id="vol-x" d="M16 9l5 6M21 9l-5 6" hidden/></svg>
+        </button>
+        <input id="volume" type="range" min="0" max="100" value="100" aria-label="Volume">
+      </div>
+      <button type="button" id="fullscreen" class="icon-btn" aria-label="Full screen" title="Full screen (F)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+    </div>
+  </footer>
+
+  <script src="sync.js"></script>
+  <script src="overlay.js"></script>
+</body>
+</html>

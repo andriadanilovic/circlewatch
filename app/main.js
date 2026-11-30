@@ -3,9 +3,12 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { MovieReader, MovieWriter } = require('./fileio');
 const { VIDEO_EXTENSIONS, isValidMovie } = require('./videos');
+const { Player } = require('./player');
 
 const reader = new MovieReader();
 let writer = null; // created once the app is ready (needs the Videos folder path)
+let mainWin = null;
+let player = null;
 const pickedPaths = new Set(); // only files the user chose may be hosted
 
 // The room server address. Replaced with the hosted server once it's deployed.
@@ -28,7 +31,43 @@ function createWindow() {
     },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  mainWin = win;
+  player = new Player(win);
+  win.on('closed', () => {
+    player.close();
+    mainWin = null;
+  });
 }
+
+function isInsideFolder(filePath, folder) {
+  return typeof filePath === 'string' && path.resolve(filePath).startsWith(path.resolve(folder) + path.sep);
+}
+
+// ---- Playback ----
+// The main screen runs the sync engine; the overlay shows the controls. Both talk to mpv here.
+ipcMain.handle('player-open', async (_e, filePath) => {
+  // Only the movie the host picked, or a copy CircleWatch saved, can be played.
+  if (!pickedPaths.has(filePath) && !isInsideFolder(filePath, writer.folder)) throw new Error('Not a CircleWatch movie');
+  await player.open(filePath);
+});
+ipcMain.handle('player-close', () => player.close());
+ipcMain.handle('player-read', () => player.readState());
+ipcMain.handle('player-apply', (_e, cmd) => player.apply(cmd || {}));
+ipcMain.handle('player-local', (_e, action, value) => player.local(action, value));
+ipcMain.on('overlay-view', (_e, view) => player.sendToOverlay('view', view));
+ipcMain.on('overlay-toast', (_e, text) => player.sendToOverlay('toast', text));
+// Clicks and keys in the overlay go to the main screen, which shares them with the room.
+ipcMain.on('overlay-action', (_e, action) => {
+  if (action && action.type === 'fullscreen') {
+    mainWin.setFullScreen(!mainWin.isFullScreen());
+    return;
+  }
+  if (action && action.type === 'exit-fullscreen') {
+    if (mainWin.isFullScreen()) mainWin.setFullScreen(false);
+    return;
+  }
+  if (mainWin) mainWin.webContents.send('player-action', action);
+});
 
 async function describeFile(filePath) {
   const stat = await fs.stat(filePath);
@@ -55,7 +94,7 @@ ipcMain.handle('recv-write', (_e, data) => writer.write(data));
 ipcMain.handle('recv-finish', () => writer.finish());
 ipcMain.handle('recv-close', () => writer.close());
 ipcMain.handle('show-in-folder', (_e, filePath) => {
-  if (typeof filePath === 'string' && filePath.startsWith(writer.folder)) shell.showItemInFolder(filePath);
+  if (isInsideFolder(filePath, writer.folder)) shell.showItemInFolder(filePath);
 });
 
 ipcMain.handle('config', () => ({ serverUrl: SERVER_URL }));
@@ -81,7 +120,7 @@ ipcMain.handle('describe-file', async (_event, filePath) => {
 });
 
 app.whenReady().then(() => {
-  writer = new MovieWriter(path.join(app.getPath('videos'), 'CircleWatch'));
+  writer = new MovieWriter(process.env.CIRCLEWATCH_VIDEOS || path.join(app.getPath('videos'), 'CircleWatch'));
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

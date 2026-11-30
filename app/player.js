@@ -1,0 +1,169 @@
+// The playing screen: mpv draws the movie inside the main window, and a see-through
+// "overlay" window on top of it shows CircleWatch's own controls.
+
+const { BrowserWindow } = require('electron');
+const path = require('node:path');
+const { Mpv } = require('./mpv');
+
+const STATE_PUSH_MS = 250;
+
+function nativeWindowId(win) {
+  const handle = win.getNativeWindowHandle();
+  // Windows: 64-bit HWND. Linux (X11): 32-bit window id.
+  return handle.length >= 8 ? handle.readBigUInt64LE(0).toString() : handle.readUInt32LE(0).toString();
+}
+
+class Player {
+  constructor(mainWin) {
+    this.mainWin = mainWin;
+    this.mpv = null;
+    this.overlay = null;
+    this.state = { position: 0, paused: true, speed: 1, duration: 0, eof: false, volume: 100, muted: false };
+    this.pushTimer = null;
+    this.follow = () => this.placeOverlay();
+  }
+
+  get isOpen() {
+    return !!this.mpv;
+  }
+
+  async open(filePath) {
+    if (this.mpv) await this.close();
+    const mpv = new Mpv();
+    this.mpv = mpv;
+    mpv.on('property', (name, value) => this.onProperty(name, value));
+    mpv.on('exit', () => {
+      if (this.mpv === mpv) this.close();
+    });
+    const extraArgs = process.env.CIRCLEWATCH_MPV_ARGS ? process.env.CIRCLEWATCH_MPV_ARGS.split(' ') : [];
+    await mpv.start({ wid: nativeWindowId(this.mainWin), extraArgs });
+    for (const prop of ['time-pos', 'pause', 'speed', 'duration', 'eof-reached', 'volume', 'mute']) await mpv.observe(prop);
+    await mpv.command('loadfile', filePath);
+    this.openOverlay();
+    this.pushTimer = setInterval(() => this.pushState(), STATE_PUSH_MS);
+  }
+
+  onProperty(name, value) {
+    const s = this.state;
+    if (name === 'time-pos' && typeof value === 'number') s.position = value;
+    else if (name === 'pause') s.paused = !!value;
+    else if (name === 'speed' && typeof value === 'number') s.speed = value;
+    else if (name === 'duration' && typeof value === 'number') s.duration = value;
+    else if (name === 'eof-reached') s.eof = !!value;
+    else if (name === 'volume' && typeof value === 'number') s.volume = value;
+    else if (name === 'mute') s.muted = !!value;
+  }
+
+  pushState() {
+    for (const win of [this.mainWin, this.overlay]) {
+      if (win && !win.isDestroyed()) win.webContents.send('player-state', this.state);
+    }
+  }
+
+  /** A fresh reading of the position, for the sync engine. */
+  async readState() {
+    if (!this.mpv) return null;
+    try {
+      const pos = await this.mpv.get('time-pos');
+      if (typeof pos === 'number') this.state.position = pos;
+    } catch {
+      // Not loaded yet; the last known state is fine.
+    }
+    return this.state;
+  }
+
+  /** Apply a correction from the sync engine: { pause, speed, seekTo }. */
+  async apply({ pause, speed, seekTo } = {}) {
+    const mpv = this.mpv;
+    if (!mpv) return;
+    try {
+      if (typeof seekTo === 'number' && isFinite(seekTo)) {
+        const target = this.state.duration ? Math.min(seekTo, this.state.duration - 0.1) : seekTo;
+        await mpv.command('seek', Math.max(0, target), 'absolute+exact');
+        this.state.position = Math.max(0, target);
+      }
+      if (typeof speed === 'number' && Math.abs(speed - this.state.speed) > 0.001) await mpv.set('speed', speed);
+      if (typeof pause === 'boolean' && pause !== this.state.paused) await mpv.set('pause', pause);
+    } catch {
+      // mpv may still be loading the file; the next tick retries.
+    }
+  }
+
+  /** Local-only settings that don't affect the others: volume, mute, subtitles. */
+  async local(action, value) {
+    const mpv = this.mpv;
+    if (!mpv) return null;
+    if (action === 'volume') return mpv.set('volume', Math.max(0, Math.min(130, Number(value))));
+    if (action === 'mute') return mpv.set('mute', !this.state.muted);
+    if (action === 'subtitles') {
+      await mpv.command('cycle', 'sub');
+      const sid = await mpv.get('sid').catch(() => false);
+      if (sid === false || sid === 'no') return 'Subtitles off';
+      const title = await mpv.get('current-tracks/sub/title').catch(() => null);
+      const lang = await mpv.get('current-tracks/sub/lang').catch(() => null);
+      return `Subtitles: ${title || lang || `track ${sid}`}`;
+    }
+    return null;
+  }
+
+  openOverlay() {
+    const main = this.mainWin;
+    this.overlay = new BrowserWindow({
+      parent: main,
+      transparent: true,
+      backgroundColor: '#00000000',
+      frame: false,
+      show: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      webPreferences: {
+        preload: path.join(__dirname, 'overlay-preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    this.overlay.loadFile(path.join(__dirname, 'renderer', 'overlay.html'));
+    this.overlay.once('ready-to-show', () => {
+      this.placeOverlay();
+      this.overlay.show();
+      this.overlay.focus();
+    });
+    for (const ev of ['move', 'resize', 'enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize', 'restore']) {
+      main.on(ev, this.follow);
+    }
+  }
+
+  placeOverlay() {
+    if (!this.overlay || this.overlay.isDestroyed()) return;
+    this.overlay.setBounds(this.mainWin.getContentBounds());
+  }
+
+  sendToOverlay(channel, data) {
+    if (this.overlay && !this.overlay.isDestroyed()) this.overlay.webContents.send(channel, data);
+  }
+
+  async close() {
+    clearInterval(this.pushTimer);
+    this.pushTimer = null;
+    for (const ev of ['move', 'resize', 'enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize', 'restore']) {
+      this.mainWin.removeListener(ev, this.follow);
+    }
+    if (this.overlay && !this.overlay.isDestroyed()) this.overlay.destroy();
+    this.overlay = null;
+    const mpv = this.mpv;
+    this.mpv = null;
+    if (mpv) await mpv.quit();
+    if (!this.mainWin.isDestroyed()) {
+      if (this.mainWin.isFullScreen()) this.mainWin.setFullScreen(false);
+      this.mainWin.webContents.send('player-closed');
+    }
+  }
+}
+
+module.exports = { Player };
