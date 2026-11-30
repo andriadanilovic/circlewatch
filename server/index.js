@@ -4,6 +4,8 @@
 
 const crypto = require('node:crypto');
 const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
 const { WebSocketServer } = require('ws');
 const { isValidMovie } = require('../app/videos');
 
@@ -72,7 +74,8 @@ function roomView(room) {
     hostId: room.hostId,
     movie: room.movie,
     playback: room.playback,
-    members: [...room.members.values()].map(({ id, name, color, progress, ready, ws }) => ({ id, name, color, progress, ready, away: !ws })),
+    hd: room.hd, // the 1080p version (4-second chunks), if there is one: { duration, segmentSeconds }
+    members: [...room.members.values()].map(({ id, name, color, progress, ready, device, ws }) => ({ id, name, color, progress, ready, device, away: !ws })),
   };
 }
 
@@ -84,7 +87,7 @@ function broadcastRoom(room) {
   broadcast(room, { t: 'room', room: roomView(room) });
 }
 
-function addMember(room, ws, name, progress) {
+function addMember(room, ws, name, progress, device) {
   const used = new Set([...room.members.values()].map((m) => m.color));
   const color = COLORS.find((c) => !used.has(c)) || COLORS[room.members.size % COLORS.length];
   const member = {
@@ -93,6 +96,7 @@ function addMember(room, ws, name, progress) {
     color,
     progress,
     ready: false,
+    device: device === 'phone' ? 'phone' : 'pc', // phones watch the 1080p version
     ws,
     ip: ws.ip,
     token: crypto.randomBytes(16).toString('hex'), // lets this person reconnect to their place
@@ -105,7 +109,7 @@ function addMember(room, ws, name, progress) {
 }
 
 function joinedMessage(room, member) {
-  return { t: 'joined', you: member.id, token: member.token, room: roomView(room) };
+  return { t: 'joined', you: member.id, token: member.token, room: roomView(room), chat: room.chat };
 }
 
 function removeMember(room, member) {
@@ -163,8 +167,9 @@ function handle(ws, msg) {
       }
       if (!isValidMovie(movie)) return send(ws, { t: 'error', msg: 'Only video files can be shared.' });
       if (ws.room) leave(ws);
-      const room = { code: makeCode(), movie, members: new Map(), banned: new Set(), playback: null };
-      const me = addMember(room, ws, msg.name, 100);
+      const room = { code: makeCode(), movie, members: new Map(), banned: new Set(), playback: null, chat: [], hd: null };
+      if (movie.quality === '1080p') room.hd = { duration: movie.duration, segmentSeconds: 4 };
+      const me = addMember(room, ws, msg.name, 100, msg.device);
       me.ready = true;
       room.hostId = me.id;
       rooms.set(room.code, room);
@@ -184,7 +189,7 @@ function handle(ws, msg) {
       if (room.banned.has(ws.ip)) return send(ws, { t: 'error', msg: 'The host removed you from this room.' });
       if (room.members.size >= MAX_MEMBERS) return send(ws, { t: 'error', msg: 'That room is full.' });
       if (ws.room) leave(ws);
-      const me = addMember(room, ws, msg.name, 0);
+      const me = addMember(room, ws, msg.name, 0, msg.device);
       send(ws, joinedMessage(room, me));
       broadcastRoom(room);
       break;
@@ -206,6 +211,25 @@ function handle(ws, msg) {
       ws.room = room;
       send(ws, joinedMessage(room, member));
       broadcastRoom(room);
+      break;
+    }
+    case 'hd': {
+      // Host made a 1080p version available (for phones) of a room that started in Original.
+      const room = ws.room;
+      const duration = Number(msg.duration);
+      if (!room || ws.member.id !== room.hostId || room.hd || !(duration > 0 && duration < 24 * 3600)) return;
+      room.hd = { duration, segmentSeconds: 4 };
+      broadcastRoom(room);
+      break;
+    }
+    case 'chat': {
+      const room = ws.room;
+      const text = String(msg.text || '').trim().slice(0, 500);
+      if (!room || !text) return;
+      const entry = { from: ws.member.id, name: ws.member.name, color: ws.member.color, text, at: Date.now() };
+      room.chat.push(entry);
+      if (room.chat.length > 50) room.chat.shift();
+      broadcast(room, { t: 'chat', msg: entry });
       break;
     }
     case 'time':
@@ -281,9 +305,46 @@ function handle(ws, msg) {
 }
 
 // A plain web page at the same address, so hosting providers (and people) can check it's up.
+// ---- Web pages: the phone app is served from this same server ----
+const ROOT = path.join(__dirname, '..');
+const FILES = {
+  '/': ['web/index.html', 'text/html; charset=utf-8'],
+  '/web/app.js': ['web/app.js', 'text/javascript'],
+  '/web/style.css': ['web/style.css', 'text/css'],
+  '/web/icon.png': ['build/icon.png', 'image/png'],
+  '/web/manifest.json': ['web/manifest.json', 'application/manifest+json'],
+  '/sw.js': ['web/sw.js', 'text/javascript'],
+  '/shared/sync.js': ['app/renderer/sync.js', 'text/javascript'],
+  '/shared/swarm.js': ['app/renderer/swarm.js', 'text/javascript'],
+  '/vendor/hls.min.js': ['node_modules/hls.js/dist/hls.min.js', 'text/javascript'],
+};
+const SECURITY_HEADERS = {
+  'content-security-policy':
+    "default-src 'self'; connect-src 'self' ws: wss: blob:; media-src 'self' blob:; worker-src 'self' blob:; img-src 'self' data:; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com",
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+};
+
 const server = http.createServer((req, res) => {
-  res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
-  res.end('CircleWatch room server is running.\n');
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname === '/health') {
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+    return res.end('CircleWatch room server is running.\n');
+  }
+  // /join/K7F-29Q opens the phone app with the code filled in.
+  const file = FILES[url.pathname] || (/^\/join\/[A-Za-z0-9-]{6,7}$/.test(url.pathname) ? FILES['/'] : null);
+  if (!file) {
+    res.writeHead(404, { 'content-type': 'text/plain' });
+    return res.end('Not found');
+  }
+  fs.readFile(path.join(ROOT, file[0]), (err, data) => {
+    if (err) {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      return res.end('Not found');
+    }
+    res.writeHead(200, { 'content-type': file[1], 'cache-control': 'no-cache', ...SECURITY_HEADERS });
+    res.end(data);
+  });
 });
 const wss = new WebSocketServer({ server, maxPayload: 64 * 1024 });
 server.listen(PORT);

@@ -1,7 +1,7 @@
 {
   "name": "circlewatch",
   "productName": "CircleWatch",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Watch movies together, each on your own PC, in full quality.",
   "main": "app/main.js",
   "private": true,
@@ -12,6 +12,7 @@
     "dist": "electron-builder"
   },
   "dependencies": {
+    "hls.js": "^1.5.20",
     "ws": "^8.18.0"
   },
   "devDependencies": {

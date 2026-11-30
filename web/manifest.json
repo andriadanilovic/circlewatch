@@ -1,0 +1,9 @@
+{
+  "name": "CircleWatch",
+  "short_name": "CircleWatch",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07070A",
+  "theme_color": "#07070A",
+  "icons": [{ "src": "/web/icon.png", "sizes": "512x512", "type": "image/png" }]
+}

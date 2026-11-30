@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07070A">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>CircleWatch</title>
+  <link rel="manifest" href="/web/manifest.json">
+  <link rel="icon" href="/web/icon.png">
+  <link rel="apple-touch-icon" href="/web/icon.png">
+  <link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+  <!-- Join -->
+  <main id="screen-join" class="screen">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true" class="logo"><circle cx="9.5" cy="12" r="6" class="ring-a"/><circle cx="14.5" cy="12" r="6" class="ring-b"/></svg>
+      CircleWatch
+    </div>
+    <div class="center stack-lg">
+      <div class="stack-sm">
+        <h1>Join movie night</h1>
+        <p class="muted">Watch together with friends. Nothing to install.</p>
+      </div>
+      <form id="join-form" class="stack-md">
+        <label class="field">
+          <span>Room code</span>
+          <input id="join-code" class="code-input" type="text" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC-123" inputmode="text">
+        </label>
+        <label class="field">
+          <span>Your name</span>
+          <input id="my-name" type="text" maxlength="24" autocomplete="nickname" placeholder="Your name">
+        </label>
+        <button type="submit" class="primary">
+          Join
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </button>
+        <p id="join-error" class="error" role="alert"></p>
+      </form>
+    </div>
+    <button type="button" id="go-host" class="link-btn">Or host a movie from this phone</button>
+  </main>
+
+  <!-- Host from the phone -->
+  <main id="screen-host" class="screen" hidden>
+    <div class="topline">
+      <button type="button" class="icon-btn back" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+    </div>
+    <div class="center stack-lg">
+      <h1>What are we watching?</h1>
+      <label class="pick">
+        <input id="host-file" type="file" accept="video/*,.mkv,.mp4,.m4v,.mov,.webm">
+        <span class="tile"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg></span>
+        <span id="host-file-name" class="pick-title">Choose a video</span>
+        <span id="host-file-meta" class="muted small">From your phone's videos or files</span>
+      </label>
+      <p class="muted small">Friends stream it in its original quality straight from your phone. Keep CircleWatch open and the screen on while hosting.</p>
+      <button type="button" id="open-room" class="primary" disabled>
+        Open the room
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+      <p id="host-error" class="error" role="alert"></p>
+    </div>
+  </main>
+
+  <!-- Lobby -->
+  <main id="screen-lobby" class="screen" hidden>
+    <div class="topline">
+      <button type="button" class="icon-btn back" aria-label="Leave the room"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+      <button type="button" id="share-code" class="room-chip">Room <strong id="room-code"></strong></button>
+    </div>
+    <div class="center stack-lg">
+      <div class="stack-sm align-center">
+        <h1 id="lobby-title" class="title"></h1>
+        <p id="lobby-meta" class="muted small"></p>
+      </div>
+      <ul id="members" class="members"></ul>
+      <div class="stack-sm align-center">
+        <p id="lobby-status" class="status"></p>
+        <p id="lobby-sub" class="muted small"></p>
+      </div>
+      <button type="button" id="play" class="primary" hidden></button>
+    </div>
+    <div class="tip">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M11 18h2"/></svg>
+      <span>Tip: turn your phone sideways for full screen. Keep the screen on while watching.</span>
+    </div>
+  </main>
+
+  <!-- Watching -->
+  <main id="screen-watch" class="screen watch" hidden>
+    <div id="stage" class="stage">
+      <video id="video" playsinline webkit-playsinline preload="auto"></video>
+      <div id="countdown" class="countdown" hidden></div>
+      <div id="toast" class="toast" role="status" hidden></div>
+      <button type="button" id="tap-start" class="tap-start" hidden>Tap to watch</button>
+      <div class="stage-controls">
+        <div class="stage-top">
+          <div class="title-group"><span id="watch-title-l" class="watch-title"></span><span class="badge sync-badge"><span class="dot"></span><span class="sync-text"></span></span></div>
+          <div class="row">
+            <button type="button" class="icon-btn chat-open" aria-label="Chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span class="unread" hidden></span></button>
+            <button type="button" class="icon-btn fullscreen" aria-label="Full screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+          </div>
+        </div>
+        <div class="stage-mid">
+          <button type="button" class="round skip-back" aria-label="Back 10 seconds"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></button>
+          <button type="button" class="round big toggle" aria-label="Play or pause for everyone"></button>
+          <button type="button" class="round skip-fwd" aria-label="Forward 10 seconds"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></button>
+        </div>
+        <div class="stage-bottom">
+          <span class="t-now">0:00</span>
+          <div class="scrub" role="slider" tabindex="0" aria-label="Movie position"><div class="track"><div class="fill"></div></div><div class="knob"></div></div>
+          <span class="t-total faint">0:00</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Upright: details, controls and chat below the video -->
+    <section class="below">
+      <div class="info-row">
+        <span id="watch-title" class="watch-title"></span>
+        <span class="badge sync-badge"><span class="dot"></span><span class="sync-text"></span></span>
+      </div>
+      <div class="scrub-block">
+        <div class="scrub" role="slider" tabindex="0" aria-label="Movie position"><div class="track"><div class="fill"></div></div><div class="knob"></div></div>
+        <div class="times"><span class="t-now">0:00</span><span class="t-total">0:00</span></div>
+      </div>
+      <div class="controls">
+        <button type="button" class="round skip-back" aria-label="Back 10 seconds"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></button>
+        <button type="button" class="round big toggle" aria-label="Play or pause for everyone"></button>
+        <button type="button" class="round skip-fwd" aria-label="Forward 10 seconds"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></button>
+      </div>
+      <div class="chat" id="chat">
+        <div class="people-row"><div id="avatars" class="avatars"></div><span id="people-names" class="muted small"></span>
+          <button type="button" class="icon-btn leave" aria-label="Leave the room"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="M10 17l-5-5 5-5M5 12h11"/></svg></button>
+        </div>
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <form id="chat-form" class="chat-form">
+          <label class="sr-only" for="chat-input">Message</label>
+          <input id="chat-input" type="text" maxlength="500" placeholder="Say something…" autocomplete="off" enterkeyhint="send">
+          <button type="submit" class="send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <div id="global-toast" class="global-toast" role="status" hidden></div>
+
+  <script src="/shared/sync.js"></script>
+  <script src="/shared/swarm.js"></script>
+  <script src="/vendor/hls.min.js"></script>
+  <script src="/web/app.js"></script>
+</body>
+</html>

@@ -5,7 +5,8 @@ const $ = (id) => document.getElementById(id);
 const { formatTime } = window.CWSync;
 const IDLE_MS = 2500;
 
-let view = { title: '', members: [], running: false, countdown: null, inSync: 0, total: 0, connected: true };
+let view = { title: '', members: [], running: false, countdown: null, inSync: 0, total: 0, connected: true, chat: [], me: null };
+let seenChat = 0; // messages already seen (for the unread dot)
 let local = { position: 0, duration: 0, volume: 100, muted: false };
 let dragging = null; // position (s) while dragging the scrubber
 
@@ -38,6 +39,8 @@ function renderView() {
   $('icon-play').toggleAttribute('hidden', view.running);
   $('icon-pause').toggleAttribute('hidden', !view.running);
   $('toggle').setAttribute('aria-label', view.running ? 'Pause for everyone' : 'Play for everyone');
+
+  renderSidebar();
 
   const cd = $('countdown');
   cd.hidden = view.countdown == null;
@@ -74,6 +77,87 @@ function showToast(t) {
   toastTimer = setTimeout(() => (el.hidden = true), 2500);
 }
 
+// ---------- chat and people ----------
+
+function sidebarOpen() {
+  return !$('sidebar').hidden;
+}
+
+function renderSidebar() {
+  const people = view.members.map((m) => {
+    const li = document.createElement('li');
+    li.className = 'person';
+    li.append(avatarEl(m));
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = `${m.name}${m.id === view.me ? ' (you)' : ''}${m.device === 'phone' ? ' · phone' : ''}`;
+    const st = document.createElement('span');
+    st.className = `state ${m.sync === 'synced' ? 'ok' : m.sync ? 'warn' : ''}`;
+    st.textContent = m.sync || '';
+    li.append(who, st);
+    return li;
+  });
+  $('people').replaceChildren(...people);
+
+  const box = $('messages');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const msgs = view.chat.map((c) => {
+    const div = document.createElement('div');
+    div.className = 'msg';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.style.color = c.color;
+    name.textContent = c.name;
+    div.append(name, document.createTextNode(c.text));
+    return div;
+  });
+  if (!msgs.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = 'No messages yet. Say hi!';
+    msgs.push(empty);
+  }
+  box.replaceChildren(...msgs);
+  if (atBottom) box.scrollTop = box.scrollHeight;
+
+  // New messages while the sidebar is closed: a dot, and a short preview.
+  if (view.chat.length > seenChat) {
+    const latest = view.chat[view.chat.length - 1];
+    if (sidebarOpen()) seenChat = view.chat.length;
+    else if (seenChat) {
+      $('unread').hidden = false;
+      if (latest.from !== view.me) showToast({ text: `${latest.name}: ${latest.text}`, member: latest });
+    }
+    if (!seenChat && !sidebarOpen()) seenChat = view.chat.length; // history from before: not "new"
+  }
+}
+
+function toggleSidebar(open = !sidebarOpen()) {
+  $('sidebar').hidden = !open;
+  document.body.classList.toggle('sidebar-open', open);
+  if (open) {
+    seenChat = view.chat.length;
+    $('unread').hidden = true;
+    $('messages').scrollTop = $('messages').scrollHeight;
+    $('chat-input').focus();
+  }
+  updateIdle();
+}
+
+$('chat-toggle').addEventListener('click', () => toggleSidebar());
+$('chat-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('chat-input').value.trim();
+  if (text) act({ type: 'chat', text });
+  $('chat-input').value = '';
+});
+$('chat-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    toggleSidebar(false);
+    e.stopPropagation();
+  }
+});
+
 // ---------- hiding the controls while watching ----------
 
 let idleTimer;
@@ -81,7 +165,7 @@ function updateIdle() {
   clearTimeout(idleTimer);
   document.body.classList.remove('idle');
   // Only hide while the movie runs and nobody is interacting.
-  if (view.running && dragging == null) {
+  if (view.running && dragging == null && !sidebarOpen()) {
     idleTimer = setTimeout(() => document.body.classList.add('idle'), IDLE_MS);
   }
 }
@@ -91,6 +175,7 @@ document.addEventListener('mousedown', updateIdle);
 // ---------- actions ----------
 
 const act = (action) => window.cwOverlay.action(action);
+
 
 $('toggle').addEventListener('click', () => act({ type: 'toggle' }));
 $('leave').addEventListener('click', () => act({ type: 'leave' }));
@@ -151,6 +236,7 @@ document.addEventListener('keydown', (e) => {
   else if (key === 'escape') act({ type: 'exit-fullscreen' });
   else if (key === 'm') window.cwOverlay.local('mute');
   else if (key === 'c') $('subs').click();
+  else if (key === 't') toggleSidebar(true);
   else if (key === 'arrowup') window.cwOverlay.local('volume', Math.min(100, local.volume + 5));
   else if (key === 'arrowdown') window.cwOverlay.local('volume', Math.max(0, local.volume - 5));
   else return;

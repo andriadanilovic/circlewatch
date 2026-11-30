@@ -93,7 +93,9 @@
      * @param {(msg:string) => void} [o.onError]
      */
     constructor(o) {
-      Object.assign(this, { onProgress() {}, onDone() {}, onError() {}, mode: 'download' }, o);
+      // leech: only download, never share on (phones: spares their mobile data and battery)
+      // maxAhead: only fetch this many pieces ahead of the player (phones: limited memory)
+      Object.assign(this, { onProgress() {}, onDone() {}, onError() {}, mode: 'download', leech: false, maxAhead: 0 }, o);
       this.isHost = this.me === this.hostId;
       this.size = this.movie.size;
       this.segmented = !!this.segments;
@@ -137,7 +139,7 @@
         }
       }
       // Anyone we connected to while loading gets our real piece list now.
-      for (const peer of this.peers.values()) this.sendJson(peer, { t: 'bits', b: packBits(this.have) });
+      if (!this.leech) for (const peer of this.peers.values()) this.sendJson(peer, { t: 'bits', b: packBits(this.have) });
       this.timer = setInterval(() => this.tick(), 100);
       this.report(true);
     }
@@ -223,7 +225,7 @@
           for (let k = 0; k < list.length; k += 500) this.sendJson(peer, { t: 'segs', l: list.slice(k, k + 500) });
           if (this.finalCount != null) this.sendJson(peer, { t: 'final', n: this.finalCount });
         }
-        this.sendJson(peer, { t: 'bits', b: packBits(this.have) });
+        if (!this.leech) this.sendJson(peer, { t: 'bits', b: packBits(this.have) });
       };
       ch.onclose = () => {
         if (this.peers.get(peer.id) === peer) this.dropPeer(peer.id, peer);
@@ -262,7 +264,7 @@
         peer.bits = unpackBits(m.b, this.count);
       } else if (m.t === 'have' && m.i >= 0 && m.i < this.count) {
         peer.bits[m.i] = 1;
-      } else if (m.t === 'req' && m.i >= 0 && m.i < this.count) {
+      } else if (m.t === 'req' && m.i >= 0 && m.i < this.count && !this.leech) {
         if (this.have[m.i] && !peer.queue.includes(m.i)) {
           peer.queue.push(m.i);
           this.serve(peer);
@@ -356,7 +358,7 @@
         }
       }
       this.requested.delete(i);
-      for (const peer of this.peers.values()) this.sendJson(peer, { t: 'have', i });
+      if (!this.leech) for (const peer of this.peers.values()) this.sendJson(peer, { t: 'have', i });
       try {
         const res = await this.store.writePiece(i, data);
         this.path = res.path;
@@ -483,6 +485,16 @@
     }
 
     pick(peer) {
+      if (this.maxAhead) {
+        // Phones: what the player needs (incl. the file's index at the end), then the next few minutes, in order.
+        for (const i of this.urgentPieces()) if (!this.have[i] && !this.requested.has(i) && peer.bits[i]) return i;
+        const end = Math.min(this.count, this.urgentFrom + this.maxAhead);
+        for (let i = this.urgentFrom; i < end; i++) {
+          if (!this.have[i] && !this.requested.has(i) && peer.bits[i] && !(peer.isHost && this.friendsWith(i))) return i;
+        }
+        for (let i = this.urgentFrom; i < end; i++) if (!this.have[i] && !this.requested.has(i) && peer.bits[i]) return i;
+        return -1;
+      }
       const wanted = (i) => !this.have[i] && !this.requested.has(i) && peer.bits[i];
       // 1. Streaming: what the player needs next.
       for (const i of this.urgentPieces()) if (wanted(i)) return i;
@@ -577,6 +589,14 @@
         }
       }
       this.tick();
+    }
+
+    /** The store dropped piece i to save memory (phones): fetch it again if needed. */
+    forget(i) {
+      if (this.have[i]) {
+        this.have[i] = 0;
+        this.haveCount--;
+      }
     }
 
     /** Seconds of movie already here, in a row, from this playback position. */

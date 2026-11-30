@@ -107,12 +107,13 @@ function onMessage(msg) {
   switch (msg.t) {
     case 'joined':
       state.token = msg.token;
+      state.chat = Array.isArray(msg.chat) ? msg.chat : [];
       if (state.reconnecting) {
         // Back after a dropped connection: keep the copy and the movie going as they are.
         state.reconnecting = false;
         state.me = msg.you;
         state.room = msg.room;
-        if (state.transfer) state.transfer.updateMembers(msg.room.members.map((m) => m.id));
+        syncMembers();
         renderLobby();
         toast('Reconnected.');
         break;
@@ -130,11 +131,18 @@ function onMessage(msg) {
       break;
     case 'room':
       state.room = msg.room;
-      if (state.transfer) state.transfer.updateMembers(msg.room.members.map((m) => m.id));
+      syncMembers();
+      maybePreparePhoneVersion();
       renderLobby();
       break;
     case 'time':
       onTimeReply(msg);
+      break;
+    case 'chat':
+      if (msg.msg) {
+        state.chat = [...(state.chat || []), msg.msg].slice(-50);
+        if (state.playerOpen && state.room && state.room.playback) updateOverlay(state.room.playback, serverNow());
+      }
       break;
     case 'playback':
       onPlayback(msg);
@@ -143,7 +151,11 @@ function onMessage(msg) {
       state.drifts[msg.from] = { drift: Number(msg.drift) || 0, at: Date.now() };
       break;
     case 'signal':
-      if (state.transfer && msg.data) state.transfer.onSignal(msg.from, msg.data).catch(() => {});
+      {
+        // Each sharing group has its own connections: 'o' = original pieces, 'h' = 1080p chunks.
+        const swarm = msg.s === 'h' && state.phoneSwarm ? state.phoneSwarm : state.transfer;
+        if (swarm && msg.data && (msg.s || 'o') === swarm.groupId) swarm.onSignal(msg.from, msg.data).catch(() => {});
+      }
       break;
     case 'resume-failed':
       state.reconnecting = false;
@@ -196,7 +208,25 @@ function leaveRoom(notifyServer = true) {
 
 // ---------- movie sharing (BitTorrent-style) ----------
 
-const signal = (to, data) => send({ t: 'signal', to, data });
+const signalFor = (groupId) => (to, data) => send({ t: 'signal', to, data, s: groupId });
+
+/** Who shares with whom: phones only connect to members who can send them something. */
+function groupMembers(groupId) {
+  const room = state.room;
+  if (!room) return [];
+  return room.members
+    .filter((m) => {
+      if (m.id === room.hostId) return true;
+      if (groupId === 'o') return m.device !== 'phone'; // phones can't play the original: they use 'h'
+      return true; // 'h': PCs in a 1080p room and phones (phones only download)
+    })
+    .map((m) => m.id);
+}
+
+function syncMembers() {
+  if (state.transfer) state.transfer.updateMembers(groupMembers(state.transfer.groupId));
+  if (state.phoneSwarm) state.phoneSwarm.updateMembers(groupMembers('h'));
+}
 
 function sendProgress(force) {
   const copy = state.copy;
@@ -223,7 +253,7 @@ async function startTransfer() {
     pieceSize: state.pieceSize,
     mode: room.movie.mode,
     segments: hd ? { count: Math.ceil(room.movie.duration / room.movie.segmentSeconds), segmentSeconds: room.movie.segmentSeconds } : undefined,
-    signal,
+    signal: signalFor(hd ? 'h' : 'o'),
     store: hd ? window.circlewatch.segStore : window.circlewatch.store,
     host: hd ? window.circlewatch.segHost : window.circlewatch.host,
     onFinal: (n) => window.circlewatch.hlsFinal(n),
@@ -249,6 +279,7 @@ async function startTransfer() {
       renderLobby();
     },
   });
+  swarm.groupId = hd ? 'h' : 'o';
   state.transfer = swarm;
   await swarm.start();
   if (isHost && hd) {
@@ -257,10 +288,47 @@ async function startTransfer() {
     state.pendingSegments = [];
     if (state.converting && state.converting.done) swarm.setFinal(state.converting.count);
   }
-  swarm.updateMembers(room.members.map((m) => m.id));
+  syncMembers();
+  maybePreparePhoneVersion();
+}
+
+// Host of an Original room: when a phone joins, make a 1080p version for the phones.
+async function maybePreparePhoneVersion() {
+  const room = state.room;
+  if (!room || state.me !== room.hostId || is1080p() || state.phoneSwarm || state.preparingPhones) return;
+  if (!room.members.some((m) => m.device === 'phone') || !state.transfer) return;
+  state.preparingPhones = true;
+  try {
+    const info = await window.circlewatch.transcodeStart(state.movie.path);
+    state.converting = { encoder: info.encoder, speed: 0, converted: 0, duration: info.duration, done: false };
+    const swarm = new window.CWSwarm.Swarm({
+      me: state.me,
+      hostId: room.hostId,
+      movie: room.movie,
+      pieceSize: state.pieceSize,
+      mode: 'stream',
+      segments: { count: Math.ceil(info.duration / 4), segmentSeconds: 4 },
+      signal: signalFor('h'),
+      host: window.circlewatch.segHost,
+    });
+    swarm.groupId = 'h';
+    state.phoneSwarm = swarm;
+    await swarm.start();
+    for (const seg of state.pendingSegments) swarm.addSegment(seg);
+    state.pendingSegments = [];
+    send({ t: 'hd', duration: info.duration });
+    syncMembers();
+    toast('A phone joined: making a 1080p version for phones.', 4000);
+  } catch (err) {
+    toast(`Couldn't make a version for phones: ${err.message || err}`, 8000);
+  } finally {
+    state.preparingPhones = false;
+  }
 }
 
 function stopTransfer() {
+  if (state.phoneSwarm) state.phoneSwarm.close();
+  state.phoneSwarm = null;
   if (!state.transfer) return;
   const wasHost = state.transfer.isHost;
   state.transfer.close();
@@ -279,7 +347,8 @@ function is1080p() {
 // Host, 1080p: hand each converted chunk to the sharing engine as it's made.
 state.pendingSegments = [];
 window.circlewatch.onTranscode((ev, data) => {
-  const swarm = state.transfer && state.transfer.isHost && state.transfer.segmented ? state.transfer : null;
+  const swarm =
+    state.phoneSwarm || (state.transfer && state.transfer.isHost && state.transfer.segmented ? state.transfer : null);
   if (ev === 'segment') {
     if (swarm) swarm.addSegment(data);
     else state.pendingSegments.push(data);
@@ -328,7 +397,7 @@ $('join-form').addEventListener('submit', async (e) => {
   }
   try {
     await connect();
-    send({ t: 'join', code, name: myName() });
+    send({ t: 'join', code, name: myName(), device: 'pc' });
   } catch (err) {
     $('start-error').textContent = err.message;
   }
@@ -402,7 +471,7 @@ $('open-room').addEventListener('click', async () => {
         $('open-room').disabled = false;
       }
     }
-    send({ t: 'create', name: myName(), movie });
+    send({ t: 'create', name: myName(), movie, device: 'pc' });
   } catch (err) {
     $('host-error').textContent = err.message;
   }
@@ -508,8 +577,10 @@ $('show-file').addEventListener('click', () => {
 
 $('copy-code').addEventListener('click', async () => {
   if (!state.room) return;
-  await navigator.clipboard.writeText(state.room.code);
-  toast('Code copied. Send it to your friends.');
+  // Phones join in the browser: the room server's web address + /join/CODE.
+  const web = state.serverUrl.replace(/^ws(s?):/, 'http$1:').replace(/\/$/, '');
+  await navigator.clipboard.writeText(`Join my CircleWatch movie night! Room code: ${state.room.code}\nOn a phone, open: ${web}/join/${state.room.code}`);
+  toast('Invite copied: room code and phone link. Send it to your friends.', 3500);
 });
 
 $('play').addEventListener('click', () => {
@@ -729,7 +800,13 @@ function updateOverlay(pb, now) {
   const countdown = pb.playing && now < pb.at && pb.action === 'start' ? Math.ceil((pb.at - now) / 1000) : null;
   window.cwPlayer.updateOverlay({
     title: prettyTitle(state.room.movie.name),
-    members: members.map(({ id, name, color }) => ({ id, name, color })),
+    members: members.map((m) => {
+      const d = state.drifts[m.id];
+      const sync = m.away ? 'reconnecting' : !d || Date.now() - d.at > 5000 ? '' : Math.abs(d.drift) < 0.3 ? 'synced' : 'catching up';
+      return { id: m.id, name: m.name, color: m.color, device: m.device, sync };
+    }),
+    me: state.me,
+    chat: state.chat || [],
     running: pb.playing,
     countdown,
     inSync: members.filter((m) => fresh(state.drifts[m.id])).length,
@@ -750,6 +827,9 @@ window.cwPlayer.onAction((action) => {
     send({ t: 'control', action: 'seek', position: Math.max(0, Number(action.position) || 0) });
   } else if (action.type === 'skip') {
     send({ t: 'control', action: 'seek', position: Math.max(0, here + (Number(action.by) || 0)) });
+  } else if (action.type === 'chat') {
+    const text = String(action.text || '').trim();
+    if (text) send({ t: 'chat', text });
   } else if (action.type === 'leave') {
     leaveRoom();
   }

@@ -79,10 +79,28 @@ async function waitForServer(tries = 50) {
     assert.ok(prog);
     console.log('ok  download progress reaches the host');
 
-    friend.send2({ t: 'chat', text: 'hi' });
-    const relayed = await host.next((m) => m.t === 'chat');
+    friend.send2({ t: 'note', text: 'hi' });
+    const relayed = await host.next((m) => m.t === 'note');
     assert.equal(relayed.from, joined.you);
     console.log('ok  other messages are relayed to the room');
+
+    friend.send2({ t: 'chat', text: `  ${'x'.repeat(600)}  ` });
+    const chat = await host.next((m) => m.t === 'chat');
+    assert.deepEqual([chat.msg.from, chat.msg.name, chat.msg.text.length], [joined.you, 'Marko', 500]);
+    await friend.next((m) => m.t === 'chat'); // the sender sees it too
+    const late = await client();
+    late.send2({ t: 'join', code, name: 'Late', device: 'phone' });
+    const lateJoined = await late.next((m) => m.t === 'joined');
+    assert.equal(lateJoined.chat.length, 1);
+    assert.equal(lateJoined.room.members.find((m) => m.name === 'Late').device, 'phone');
+    late.send2({ t: 'leave' });
+    console.log('ok  chat reaches everyone; late joiners get recent chat; phones are marked');
+
+    friend.send2({ t: 'hd', duration: 100 }); // only the host may
+    host.send2({ t: 'hd', duration: 7000 });
+    const hd = await friend.next((m) => m.t === 'room' && m.room.hd);
+    assert.deepEqual(hd.room.hd, { duration: 7000, segmentSeconds: 4 });
+    console.log('ok  host can add a 1080p version for phones');
 
     const sneaky = await client();
     sneaky.send2({ t: 'create', name: 'X', movie: { name: 'totally-a-movie.exe', size: 1000 } });
@@ -133,18 +151,22 @@ async function waitForServer(tries = 50) {
     }
     guesser.send2({ t: 'create', name: 'H2', movie: { name: 'a.mp4', size: 10 } });
     const room2 = (await guesser.next((m) => m.t === 'joined')).room.code;
-    const late = await client();
-    late.send2({ t: 'join', code: room2, name: 'Late' });
-    assert.match((await late.next((m) => m.t === 'error')).msg, /Too many wrong/);
+    const late2 = await client();
+    late2.send2({ t: 'join', code: room2, name: 'Late' });
+    assert.match((await late2.next((m) => m.t === 'error')).msg, /Too many wrong/);
     console.log('ok  too many wrong codes blocks further tries');
 
     // The server also answers plain web requests (hosting providers check this).
-    const page = await fetch(`http://localhost:${PORT}/`);
+    const page = await fetch(`http://localhost:${PORT}/health`);
     assert.equal(page.status, 200);
     assert.match(await page.text(), /running/);
+    const app = await fetch(`http://localhost:${PORT}/join/K7F-29Q`);
+    assert.equal(app.status, 200);
+    assert.match(app.headers.get('content-security-policy'), /default-src 'self'/);
+    assert.equal((await fetch(`http://localhost:${PORT}/../package.json`)).status, 404);
     console.log('ok  status page responds');
 
-    for (const c of [friendAgain, bad, sneaky, pest, guesser, late, stranger]) c.close();
+    for (const c of [friendAgain, bad, sneaky, pest, guesser, late, late2, stranger]) c.close();
     console.log('\nAll server tests passed.');
   } finally {
     server.kill();

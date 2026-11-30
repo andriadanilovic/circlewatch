@@ -14,7 +14,11 @@ Watch movies together, each on your own PC, in full quality. One person hosts a 
 - [x] Step 3: synced playback with mpv: 3-second countdown, anyone can play/pause/seek for everyone,
   automatic drift correction (small drifts: slight speed change; over 0.6 s: jump)
 - [x] Step 5: Windows installer (with mpv) built automatically on GitHub; tag `v*` to publish a release
-- [ ] Sidebar with chat and sync status
+- [x] Chat and people sidebar in the player (T or the chat button)
+- [x] Phones: a web app at the room server's address (`/join/ROOM-CODE`). Phones can join and
+  host. They watch the 1080p version (the host's PC makes one automatically when a phone joins an
+  Original room), or the original file when the phone can play it (MP4/MOV/WebM). Phones only
+  download, never share on. iPhones need iOS 17.1+.
 
 ## Install
 
@@ -62,10 +66,16 @@ npm test
 Space or K: play/pause for everyone · ← →: jump 10 s · F or double-click: full screen ·
 Esc: leave full screen · M: mute · ↑ ↓: volume · C: subtitles
 
+## Phones
+
+Open `https://<room server>/join/ROOM-CODE` (the PC app's invite includes this link). Nothing to
+install; it can also be added to the home screen.
+
 ## Layout
 
 - `app/`: the Electron desktop app (`main.js` = window and file access, `renderer/` = the screens)
-- `server/`: the small room server (room codes, members, message relay; never carries the movie)
+- `server/`: the small room server (room codes, members, chat, message relay; never carries the movie). It also serves the phone app.
+- `web/`: the phone web app
 - `test/`: tests
 
 ## Safety
