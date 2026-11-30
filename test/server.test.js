@@ -24,7 +24,7 @@ function client() {
         const i = inbox.findIndex(pred);
         if (i >= 0) return res(inbox.splice(i, 1)[0]);
         waiters.push({ pred, resolve: res });
-        setTimeout(() => rej(new Error('timed out waiting for message')), 2000);
+        setTimeout(() => rej(new Error("timed out waiting for message")), 4000);
       });
     ws.on('open', () => resolve(ws));
     ws.on('error', reject);
@@ -46,7 +46,7 @@ async function waitForServer(tries = 50) {
 
 (async () => {
   const server = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], {
-    env: { ...process.env, PORT: String(PORT) },
+    env: { ...process.env, PORT: String(PORT), RECONNECT_GRACE_MS: '1500' },
     stdio: 'ignore',
   });
   try {
@@ -102,8 +102,25 @@ async function waitForServer(tries = 50) {
     assert.deepEqual(afterKick.room.members.map((m) => m.name), ['Host', 'Marko']);
     console.log('ok  only the host can remove someone');
 
+    // Friend's connection drops: they stay in the room (shown as away) and can resume.
+    friend.close();
+    const away = await host.next((m) => m.t === 'room' && m.room.members.some((x) => x.away));
+    assert.equal(away.room.members.length, 2);
+    const friendAgain = await client();
+    friendAgain.send2({ t: 'resume', code, token: joined.token });
+    const resumed = await friendAgain.next((m) => m.t === 'joined');
+    assert.equal(resumed.you, joined.you);
+    await host.next((m) => m.t === 'room' && m.room.members.every((x) => !x.away));
+    console.log('ok  dropped connection resumes the same place');
+
+    const stranger = await client();
+    stranger.send2({ t: 'resume', code, token: 'not-a-real-token' });
+    assert.equal((await stranger.next((m) => m.t === 'resume-failed')).t, 'resume-failed');
+    console.log('ok  resume needs the secret token');
+
+    // Host drops and doesn't come back: after the grace period the room closes.
     host.close();
-    const closed = await friend.next((m) => m.t === 'closed');
+    const closed = await friendAgain.next((m) => m.t === 'closed');
     assert.ok(closed.reason);
     console.log('ok  room closes when the host leaves');
 
@@ -121,7 +138,13 @@ async function waitForServer(tries = 50) {
     assert.match((await late.next((m) => m.t === 'error')).msg, /Too many wrong/);
     console.log('ok  too many wrong codes blocks further tries');
 
-    for (const c of [friend, bad, sneaky, pest, guesser, late]) c.close();
+    // The server also answers plain web requests (hosting providers check this).
+    const page = await fetch(`http://localhost:${PORT}/`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /running/);
+    console.log('ok  status page responds');
+
+    for (const c of [friendAgain, bad, sneaky, pest, guesser, late, stranger]) c.close();
     console.log('\nAll server tests passed.');
   } finally {
     server.kill();

@@ -7,6 +7,8 @@ const state = {
   serverUrl: null,
   ws: null,
   me: null, // my member id
+  token: null, // secret that lets me take my place back after a dropped connection
+  reconnecting: false,
   room: null, // latest room view from the server
   movie: null, // { path, name, size } — only for the host
   transfer: null, // HostTransfer or FriendTransfer while in a room
@@ -37,12 +39,12 @@ function prettyTitle(fileName) {
 }
 
 let toastTimer;
-function toast(text) {
+function toast(text, ms = 2500) {
   const el = $('toast');
   el.textContent = text;
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), 2500);
+  toastTimer = setTimeout(() => (el.hidden = true), ms);
 }
 
 function myName() {
@@ -59,15 +61,26 @@ function show(screen) {
 // ---------- server connection ----------
 
 function connect() {
-  return new Promise((resolve, reject) => {
-    if (state.ws && state.ws.readyState === WebSocket.OPEN) return resolve(state.ws);
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) return Promise.resolve(state.ws);
+  if (state.connecting) return state.connecting; // one connection attempt at a time
+  state.connecting = new Promise((resolve, reject) => {
     const ws = new WebSocket(state.serverUrl);
+    // The free server sleeps when unused and takes up to a minute to wake.
+    const slow = setTimeout(() => toast('Waking up the server. The first time can take up to a minute…', 8000), 3000);
+    const done = () => {
+      clearTimeout(slow);
+      state.connecting = null;
+    };
     ws.onopen = () => {
+      done();
       state.ws = ws;
       startClockSync();
       resolve(ws);
     };
-    ws.onerror = () => reject(new Error("Can't reach the CircleWatch server. Check your internet and try again."));
+    ws.onerror = () => {
+      done();
+      reject(new Error("Can't reach the CircleWatch server. Check your internet and try again."));
+    };
     ws.onmessage = (e) => {
       let msg;
       try {
@@ -78,14 +91,12 @@ function connect() {
       onMessage(msg);
     };
     ws.onclose = () => {
-      const wasInRoom = !!state.room;
+      if (state.ws !== ws && state.ws) return; // an older connection closing
       state.ws = null;
-      if (wasInRoom) {
-        leaveRoom(false);
-        toast('Lost connection to the room.');
-      }
+      if (state.room) reconnect();
     };
   });
+  return state.connecting;
 }
 
 function send(msg) {
@@ -95,6 +106,17 @@ function send(msg) {
 function onMessage(msg) {
   switch (msg.t) {
     case 'joined':
+      state.token = msg.token;
+      if (state.reconnecting) {
+        // Back after a dropped connection: keep the copy and the movie going as they are.
+        state.reconnecting = false;
+        state.me = msg.you;
+        state.room = msg.room;
+        if (state.transfer && state.transfer.keepOnly) state.transfer.keepOnly(msg.room.members.map((m) => m.id));
+        renderLobby();
+        toast('Reconnected.');
+        break;
+      }
       state.me = msg.you;
       state.room = msg.room;
       state.drifts = {};
@@ -123,6 +145,11 @@ function onMessage(msg) {
     case 'signal':
       if (state.transfer && msg.data) state.transfer.onSignal(msg.from, msg.data).catch(() => {});
       break;
+    case 'resume-failed':
+      state.reconnecting = false;
+      leaveRoom(false);
+      toast("Couldn't get back into the room. It may have closed.");
+      break;
     case 'closed':
       leaveRoom(false);
       toast(msg.reason || 'The room was closed.');
@@ -134,7 +161,31 @@ function onMessage(msg) {
   }
 }
 
+// The connection dropped: keep trying for ~40 s to take our place back in the room.
+async function reconnect() {
+  if (state.reconnecting) return;
+  state.reconnecting = true;
+  renderLobby();
+  const code = state.room && state.room.code;
+  for (let attempt = 0; attempt < 20 && state.reconnecting && state.room; attempt++) {
+    await new Promise((r) => setTimeout(r, attempt === 0 ? 500 : 2000));
+    try {
+      await connect();
+      send({ t: 'resume', code, token: state.token });
+      return; // the 'joined' (or 'resume-failed') reply finishes the job
+    } catch {
+      // server not reachable yet; try again
+    }
+  }
+  if (state.reconnecting) {
+    state.reconnecting = false;
+    leaveRoom(false);
+    toast('Lost connection to the room.');
+  }
+}
+
 function leaveRoom(notifyServer = true) {
+  state.reconnecting = false;
   if (notifyServer) send({ t: 'leave' });
   closePlayer();
   stopTransfer();
@@ -369,6 +420,7 @@ function renderLobby() {
   } else {
     status = isHost ? 'Everyone is ready.' : 'Everyone is ready. Waiting for the host to press play.';
   }
+  if (state.reconnecting) status = 'Connection lost. Reconnecting…';
   $('lobby-status').textContent = status;
   $('lobby-status').classList.toggle('error-text', !!(copy && copy.error));
   $('show-file').hidden = !(copy && copy.done);
@@ -403,6 +455,8 @@ $('play').addEventListener('click', () => {
     } catch {}
   });
   show('start');
+  // Wake the server early: a free server that was asleep takes about a minute to start.
+  connect().catch(() => {});
 })();
 
 // ---------- synced playback ----------

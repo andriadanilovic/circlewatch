@@ -11,8 +11,8 @@ let mainWin = null;
 let player = null;
 const pickedPaths = new Set(); // only files the user chose may be hosted
 
-// The room server address. Replaced with the hosted server once it's deployed.
-const SERVER_URL = process.env.CIRCLEWATCH_SERVER || 'ws://localhost:8080';
+// The room server address: config.json (written by the installer build), or an override for testing.
+const SERVER_URL = process.env.CIRCLEWATCH_SERVER || require('./config.json').serverUrl;
 
 function createWindow() {
   const win = new BrowserWindow({

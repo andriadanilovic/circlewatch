@@ -3,6 +3,7 @@
 // It never sees or carries the movie itself.
 
 const crypto = require('node:crypto');
+const http = require('node:http');
 const { WebSocketServer } = require('ws');
 const { isValidMovie } = require('../app/videos');
 
@@ -10,6 +11,8 @@ const PORT = Number(process.env.PORT) || 8080;
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
 const COLORS = ['#F5B84B', '#6E8BFF', '#E57AB8', '#5FD0C8', '#B48CFF', '#FF8A65', '#9CCC65', '#4FC3F7'];
 const MAX_MEMBERS = 8;
+// If someone's connection drops, keep their place this long so the app can reconnect.
+const RECONNECT_GRACE_MS = Number(process.env.RECONNECT_GRACE_MS) || 45000;
 
 // Wrong room codes allowed per address before it has to wait (stops code guessing).
 const MAX_WRONG_CODES = 10;
@@ -60,7 +63,7 @@ function cleanName(name) {
 }
 
 function send(ws, msg) {
-  if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+  if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
 }
 
 function roomView(room) {
@@ -69,7 +72,7 @@ function roomView(room) {
     hostId: room.hostId,
     movie: room.movie,
     playback: room.playback,
-    members: [...room.members.values()].map(({ id, name, color, progress }) => ({ id, name, color, progress })),
+    members: [...room.members.values()].map(({ id, name, color, progress, ws }) => ({ id, name, color, progress, away: !ws })),
   };
 }
 
@@ -84,25 +87,58 @@ function broadcastRoom(room) {
 function addMember(room, ws, name, progress) {
   const used = new Set([...room.members.values()].map((m) => m.color));
   const color = COLORS.find((c) => !used.has(c)) || COLORS[room.members.size % COLORS.length];
-  const member = { id: String(nextId++), name: cleanName(name), color, progress, ws };
+  const member = {
+    id: String(nextId++),
+    name: cleanName(name),
+    color,
+    progress,
+    ws,
+    ip: ws.ip,
+    token: crypto.randomBytes(16).toString('hex'), // lets this person reconnect to their place
+    graceTimer: null,
+  };
   room.members.set(member.id, member);
   ws.member = member;
   ws.room = room;
   return member;
 }
 
-function leave(ws) {
-  const room = ws.room;
-  if (!room) return;
-  room.members.delete(ws.member.id);
-  ws.room = null;
-  if (ws.member.id === room.hostId) {
+function joinedMessage(room, member) {
+  return { t: 'joined', you: member.id, token: member.token, room: roomView(room) };
+}
+
+function removeMember(room, member) {
+  clearTimeout(member.graceTimer);
+  room.members.delete(member.id);
+  if (member.ws) member.ws.room = null;
+  if (member.id === room.hostId) {
     broadcast(room, { t: 'closed', reason: 'The host left the room.' });
-    for (const m of room.members.values()) m.ws.room = null;
+    for (const m of room.members.values()) {
+      clearTimeout(m.graceTimer);
+      if (m.ws) m.ws.room = null;
+    }
     rooms.delete(room.code);
   } else {
     broadcastRoom(room);
   }
+}
+
+function leave(ws) {
+  if (ws.room) removeMember(ws.room, ws.member);
+}
+
+// The connection dropped without saying goodbye: hold their place for a while.
+function disconnected(ws) {
+  const room = ws.room;
+  if (!room) return;
+  const member = ws.member;
+  if (member.ws !== ws) return; // already replaced by a newer connection
+  member.ws = null;
+  ws.room = null;
+  broadcastRoom(room);
+  member.graceTimer = setTimeout(() => {
+    if (!member.ws && room.members.get(member.id) === member) removeMember(room, member);
+  }, RECONNECT_GRACE_MS);
 }
 
 function handle(ws, msg) {
@@ -115,7 +151,7 @@ function handle(ws, msg) {
       const me = addMember(room, ws, msg.name, 100);
       room.hostId = me.id;
       rooms.set(room.code, room);
-      send(ws, { t: 'joined', you: me.id, room: roomView(room) });
+      send(ws, joinedMessage(room, me));
       break;
     }
     case 'join': {
@@ -132,7 +168,26 @@ function handle(ws, msg) {
       if (room.members.size >= MAX_MEMBERS) return send(ws, { t: 'error', msg: 'That room is full.' });
       if (ws.room) leave(ws);
       const me = addMember(room, ws, msg.name, 0);
-      send(ws, { t: 'joined', you: me.id, room: roomView(room) });
+      send(ws, joinedMessage(room, me));
+      broadcastRoom(room);
+      break;
+    }
+    case 'resume': {
+      // Reconnecting after a dropped connection: take back the same place in the room.
+      const code = normalizeCode(msg.code);
+      const room = code && rooms.get(code);
+      const member = room && [...room.members.values()].find((m) => m.token === String(msg.token || ''));
+      if (!member) return send(ws, { t: 'resume-failed' });
+      clearTimeout(member.graceTimer);
+      if (ws.room && ws.room !== room) leave(ws);
+      if (member.ws && member.ws !== ws) {
+        member.ws.room = null;
+        member.ws.close();
+      }
+      member.ws = ws;
+      ws.member = member;
+      ws.room = room;
+      send(ws, joinedMessage(room, member));
       broadcastRoom(room);
       break;
     }
@@ -186,9 +241,9 @@ function handle(ws, msg) {
       if (!room || ws.member.id !== room.hostId) return;
       const target = room.members.get(String(msg.id));
       if (!target || target.id === room.hostId) return;
-      room.banned.add(target.ws.ip);
+      room.banned.add(target.ip);
       send(target.ws, { t: 'closed', reason: 'The host removed you from the room.' });
-      leave(target.ws);
+      removeMember(room, target);
       break;
     }
     default:
@@ -204,7 +259,13 @@ function handle(ws, msg) {
   }
 }
 
-const wss = new WebSocketServer({ port: PORT, maxPayload: 64 * 1024 });
+// A plain web page at the same address, so hosting providers (and people) can check it's up.
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+  res.end('CircleWatch room server is running.\n');
+});
+const wss = new WebSocketServer({ server, maxPayload: 64 * 1024 });
+server.listen(PORT);
 
 wss.on('connection', (ws, req) => {
   const forwarded = TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
@@ -220,7 +281,7 @@ wss.on('connection', (ws, req) => {
     }
     if (msg && typeof msg === 'object') handle(ws, msg);
   });
-  ws.on('close', () => leave(ws));
+  ws.on('close', () => disconnected(ws));
 });
 
 // Drop connections that silently died (closed laptop, lost Wi-Fi).

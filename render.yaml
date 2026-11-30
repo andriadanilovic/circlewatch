@@ -1,0 +1,16 @@
+# Render "Blueprint": tells Render how to run the CircleWatch room server on its free plan.
+services:
+  - type: web
+    name: circlewatch
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node server/index.js
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Render sits in front of the server; the visitor's address is in X-Forwarded-For.
+      - key: TRUST_PROXY
+        value: "1"

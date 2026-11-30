@@ -1,0 +1,69 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm test
+
+  windows-installer:
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write # to attach the installer to a release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # Bundle mpv (the video player) so friends don't have to install anything else.
+      - name: Download mpv for Windows
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $pattern = '^mpv-x86_64-\d{8}-git-[0-9a-f]+\.7z$'
+          $asset = $null
+          foreach ($repo in 'shinchiro/mpv-winbuild-cmake', 'zhongfly/mpv-winbuild') {
+            $release = gh api "repos/$repo/releases/latest" | ConvertFrom-Json
+            $asset = $release.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+            if ($asset) { Write-Host "Using $($asset.name) from $repo"; break }
+          }
+          if (-not $asset) { throw 'No Windows mpv build found' }
+          Invoke-WebRequest $asset.browser_download_url -OutFile mpv.7z
+          7z x mpv.7z -ovendor/mpv -y | Out-Null
+          if (-not (Test-Path vendor/mpv/mpv.exe)) { throw 'mpv.exe missing after extracting' }
+          vendor/mpv/mpv.exe --version | Select-Object -First 1
+
+      - name: Build installer
+        run: npx electron-builder --win --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CircleWatch-Windows-installer
+          path: dist/*.exe
+          if-no-files-found: error
+
+      - name: Attach to GitHub release (version tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/*.exe --title "CircleWatch ${GITHUB_REF_NAME}" --generate-notes
