@@ -9,8 +9,19 @@ Watch movies together, each on your own PC, in full quality. One person hosts a 
   Friends' copies are saved in `Videos/CircleWatch` and resume if interrupted.
 - [x] Step 3: synced playback with mpv: 3-second countdown, anyone can play/pause/seek for everyone,
   automatic drift correction (small drifts: slight speed change; over 0.6 s: jump)
-- [ ] Step 4: sidebar with chat and sync status
-- [ ] Step 5: Windows/Mac installers built automatically on GitHub
+- [x] Step 5: Windows installer (with mpv) built automatically on GitHub; tag `v*` to publish a release
+- [ ] Sidebar with chat and sync status
+
+## Install
+
+Download `CircleWatch-Setup-x.y.z.exe` from the [Releases page](https://github.com/andriadanilovic/circlewatch/releases).
+Windows will warn that the app is from an unknown publisher (it isn't code-signed): click
+**More info → Run anyway**.
+
+## Room server
+
+Runs free on Render (`render.yaml`). It sleeps after 15 minutes without anyone in a room,
+so the first launch after a while can take up to a minute to connect.
 
 ## Run it locally
 
@@ -20,7 +31,8 @@ You need [Node.js](https://nodejs.org) 20 or newer.
 npm install
 ```
 
-Start the room server in one terminal:
+The app connects to the online room server (`app/config.json`). To use a local server instead,
+start it in one terminal and set `CIRCLEWATCH_SERVER=ws://localhost:8080` before `npm start`:
 
 ```bash
 npm run server
@@ -59,3 +71,9 @@ Esc: leave full screen · M: mute · ↑ ↓: volume · C: subtitles
 - The direct PC-to-PC connection is always encrypted (WebRTC).
 - The room server limits wrong room-code guesses (10 per 10 minutes per address).
 - The host can remove someone from the room; they can't rejoin that room.
+
+## Third-party software
+
+The Windows installer bundles [mpv](https://mpv.io) (a build from
+[shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake)), licensed under
+the GPL-2.0-or-later. Its source code is available at https://github.com/mpv-player/mpv.
