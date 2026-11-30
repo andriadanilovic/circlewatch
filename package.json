@@ -8,7 +8,7 @@
   "scripts": {
     "start": "electron .",
     "server": "node server/index.js",
-    "test": "node test/server.test.js",
+    "test": "node test/server.test.js && node test/fileio.test.js",
     "dist": "electron-builder"
   },
   "dependencies": {

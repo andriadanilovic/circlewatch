@@ -5,7 +5,8 @@ Watch movies together, each on your own PC, in full quality. One person hosts a 
 ## Status
 
 - [x] Step 1: Start → Host → Lobby screens, room codes, joining
-- [ ] Step 2: copy the movie from the host to friends (P2P), with progress rings
+- [x] Step 2: copy the movie from the host to friends (direct PC-to-PC), with progress rings.
+  Friends' copies are saved in `Videos/CircleWatch` and resume if interrupted.
 - [ ] Step 3: synced playback with mpv (play, pause, seek, drift correction)
 - [ ] Step 4: sidebar with chat and sync status
 - [ ] Step 5: Windows/Mac installers built automatically on GitHub

@@ -159,6 +159,10 @@ p { margin: 0; }
 .code-chip strong { color: var(--text); letter-spacing: 0.08em; }
 .code-chip svg { width: 16px; height: 16px; }
 
+.error-text { color: var(--error); }
+.link-btn { background: none; border: none; padding: 4px; color: var(--blue); font-size: 14px; margin-top: -8px; }
+.link-btn:hover { text-decoration: underline; }
+
 .toast {
   position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%);
   background: #16161b; border: 1px solid var(--border); border-radius: 12px;

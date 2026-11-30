@@ -9,6 +9,9 @@ const state = {
   me: null, // my member id
   room: null, // latest room view from the server
   movie: null, // { path, name, size } — only for the host
+  transfer: null, // HostTransfer or FriendTransfer while in a room
+  copy: null, // friend's copy status: { pct, bytesPerSec, done, path, error }
+  lastProgressSent: 0,
 };
 
 // ---------- helpers ----------
@@ -92,10 +95,18 @@ function onMessage(msg) {
       state.room = msg.room;
       renderLobby();
       show('lobby');
+      startTransfer().catch((err) => {
+        state.copy = { ...(state.copy || {}), error: err.message || 'Could not start copying the movie.' };
+        renderLobby();
+      });
       break;
     case 'room':
       state.room = msg.room;
+      if (state.transfer && state.transfer.keepOnly) state.transfer.keepOnly(msg.room.members.map((m) => m.id));
       renderLobby();
+      break;
+    case 'signal':
+      if (state.transfer && msg.data) state.transfer.onSignal(msg.from, msg.data).catch(() => {});
       break;
     case 'closed':
       leaveRoom(false);
@@ -109,9 +120,84 @@ function onMessage(msg) {
 
 function leaveRoom(notifyServer = true) {
   if (notifyServer) send({ t: 'leave' });
+  stopTransfer();
   state.room = null;
   state.me = null;
   show('start');
+}
+
+// ---------- movie copy ----------
+
+const signal = (to, data) => send({ t: 'signal', to, data });
+
+async function startTransfer() {
+  stopTransfer();
+  const room = state.room;
+  if (state.me === room.hostId) {
+    await window.circlewatch.hostOpen(state.movie.path);
+    state.transfer = new window.CWTransfer.HostTransfer({
+      size: room.movie.size,
+      read: (offset, length) => window.circlewatch.hostRead(offset, length),
+      signal,
+    });
+    return;
+  }
+
+  state.copy = { pct: 0, bytesPerSec: 0, done: false };
+  state.lastProgressSent = 0;
+  const transfer = new window.CWTransfer.FriendTransfer({
+    hostId: room.hostId,
+    movie: room.movie,
+    io: window.circlewatch.recv,
+    signal,
+    onProgress: ({ pct, bytesPerSec }) => {
+      state.copy = { ...state.copy, pct, bytesPerSec };
+      const now = Date.now();
+      if (now - state.lastProgressSent > 1000) {
+        state.lastProgressSent = now;
+        send({ t: 'progress', pct });
+      }
+      renderLobbyThrottled();
+    },
+    onDone: (path) => {
+      state.copy = { ...state.copy, pct: 100, done: true, path, error: null };
+      send({ t: 'progress', pct: 100 });
+      renderLobby();
+    },
+    onError: (message) => {
+      state.copy = { ...state.copy, error: message };
+      renderLobby();
+    },
+  });
+  state.transfer = transfer;
+  await transfer.start();
+}
+
+function stopTransfer() {
+  if (!state.transfer) return;
+  const wasHost = state.transfer instanceof window.CWTransfer.HostTransfer;
+  state.transfer.close();
+  state.transfer = null;
+  state.copy = null;
+  if (wasHost) window.circlewatch.hostClose();
+}
+
+function formatDuration(seconds) {
+  if (!isFinite(seconds) || seconds <= 0) return '';
+  if (seconds < 60) return 'less than a minute left';
+  const min = Math.round(seconds / 60);
+  if (min < 60) return `about ${min} min left`;
+  return `about ${Math.floor(min / 60)} h ${min % 60} min left`;
+}
+
+let renderQueued = false;
+function renderLobbyThrottled() {
+  if (renderQueued) return;
+  renderQueued = true;
+  setTimeout(() => {
+    renderQueued = false;
+    renderLobby();
+  }, 250);
 }
 
 // ---------- Start ----------
@@ -187,7 +273,9 @@ $('open-room').addEventListener('click', async () => {
 
 // ---------- Lobby ----------
 
-function memberEl(m) {
+function memberEl(member) {
+  // Show my own copy progress live instead of waiting for the server's echo.
+  const m = member.id === state.me && state.copy ? { ...member, progress: state.copy.pct } : member;
   const li = document.createElement('li');
   li.className = 'member';
   const ready = m.progress >= 100;
@@ -225,14 +313,31 @@ function renderLobby() {
   const isHost = state.me === room.hostId;
   const alone = room.members.length < 2;
   $('play').disabled = !isHost || waiting > 0 || alone;
-  $('lobby-status').textContent = alone
-    ? 'Send your friends the invite code below.'
-    : waiting > 0
-      ? `Waiting for ${waiting} ${waiting === 1 ? 'friend' : 'friends'} to finish copying the movie.`
-      : isHost
-        ? 'Everyone is ready.'
-        : 'Everyone is ready. Waiting for the host to press play.';
+  const copy = state.copy;
+  let status;
+  if (copy && copy.error) {
+    status = copy.error;
+  } else if (copy && !copy.done) {
+    const left = ((100 - copy.pct) / 100) * room.movie.size;
+    const eta = copy.bytesPerSec ? formatDuration(left / copy.bytesPerSec) : '';
+    status = copy.bytesPerSec
+      ? `Copying the movie: ${formatBytes(copy.bytesPerSec)}/s${eta ? `, ${eta}` : ''}.`
+      : 'Connecting to the host…';
+  } else if (alone) {
+    status = 'Send your friends the invite code below.';
+  } else if (waiting > 0) {
+    status = `Waiting for ${waiting} ${waiting === 1 ? 'friend' : 'friends'} to finish copying the movie.`;
+  } else {
+    status = isHost ? 'Everyone is ready.' : 'Everyone is ready. Waiting for the host to press play.';
+  }
+  $('lobby-status').textContent = status;
+  $('lobby-status').classList.toggle('error-text', !!(copy && copy.error));
+  $('show-file').hidden = !(copy && copy.done);
 }
+
+$('show-file').addEventListener('click', () => {
+  if (state.copy && state.copy.path) window.circlewatch.showInFolder(state.copy.path);
+});
 
 $('copy-code').addEventListener('click', async () => {
   if (!state.room) return;

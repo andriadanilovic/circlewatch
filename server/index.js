@@ -114,8 +114,13 @@ function handle(ws, msg) {
       leave(ws);
       break;
     default:
-      // Anything else (later: sync, chat, file-transfer signaling) is relayed to the room.
-      if (ws.room && typeof msg.t === 'string') {
+      // Anything else (connection setup, sync, chat) is relayed: to one member if `to`
+      // is set, otherwise to everyone else in the room.
+      if (!ws.room || typeof msg.t !== 'string') return;
+      if (msg.to !== undefined) {
+        const target = ws.room.members.get(String(msg.to));
+        if (target) send(target.ws, { ...msg, from: ws.member.id });
+      } else {
         broadcast(ws.room, { ...msg, from: ws.member.id }, ws.member.id);
       }
   }
