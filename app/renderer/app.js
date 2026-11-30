@@ -215,15 +215,18 @@ async function startTransfer() {
   if (isHost) await window.circlewatch.hostOpen(state.movie.path);
   state.copy = isHost ? null : { pct: 0, bytesPerSec: 0, done: false };
   state.lastProgressSent = 0;
+  const hd = is1080p();
   const swarm = new window.CWSwarm.Swarm({
     me: state.me,
     hostId: room.hostId,
     movie: room.movie,
     pieceSize: state.pieceSize,
     mode: room.movie.mode,
+    segments: hd ? { count: Math.ceil(room.movie.duration / room.movie.segmentSeconds), segmentSeconds: room.movie.segmentSeconds } : undefined,
     signal,
-    store: window.circlewatch.store,
-    host: window.circlewatch.host,
+    store: hd ? window.circlewatch.segStore : window.circlewatch.store,
+    host: hd ? window.circlewatch.segHost : window.circlewatch.host,
+    onFinal: (n) => window.circlewatch.hlsFinal(n),
     onProgress: (p) => {
       if (isHost) {
         state.upload = p.upBytesPerSec;
@@ -248,6 +251,12 @@ async function startTransfer() {
   });
   state.transfer = swarm;
   await swarm.start();
+  if (isHost && hd) {
+    // Chunks converted before the room existed.
+    for (const seg of state.pendingSegments || []) swarm.addSegment(seg);
+    state.pendingSegments = [];
+    if (state.converting && state.converting.done) swarm.setFinal(state.converting.count);
+  }
   swarm.updateMembers(room.members.map((m) => m.id));
 }
 
@@ -259,7 +268,31 @@ function stopTransfer() {
   state.copy = null;
   state.streamUrl = null;
   if (wasHost) window.circlewatch.hostClose();
+  if (wasHost && state.converting) window.circlewatch.transcodeStop();
+  state.converting = null;
 }
+
+function is1080p() {
+  return !!state.room && state.room.movie.quality === '1080p';
+}
+
+// Host, 1080p: hand each converted chunk to the sharing engine as it's made.
+state.pendingSegments = [];
+window.circlewatch.onTranscode((ev, data) => {
+  const swarm = state.transfer && state.transfer.isHost && state.transfer.segmented ? state.transfer : null;
+  if (ev === 'segment') {
+    if (swarm) swarm.addSegment(data);
+    else state.pendingSegments.push(data);
+  } else if (ev === 'done') {
+    if (state.converting) Object.assign(state.converting, { done: true, count: data });
+    if (swarm) swarm.setFinal(data);
+  } else if (ev === 'progress') {
+    if (state.converting) Object.assign(state.converting, { speed: data.speed, converted: data.converted });
+    renderLobbyThrottled();
+  } else if (ev === 'error') {
+    toast(data, 8000);
+  }
+});
 
 // Streaming: the player is reading at this piece, so fetch from there first.
 window.circlewatch.onStreamNeed((piece) => state.transfer && state.transfer.need(piece));
@@ -354,7 +387,22 @@ $('open-room').addEventListener('click', async () => {
     await connect();
     const choice = document.querySelector('input[name="mode"]:checked').value; // e.g. "stream-1080p"
     const [mode, quality] = choice.split('-');
-    send({ t: 'create', name: myName(), movie: { name: state.movie.name, size: state.movie.size, mode, quality: quality || 'original' } });
+    const movie = { name: state.movie.name, size: state.movie.size, mode, quality: quality || 'original' };
+    state.converting = null;
+    if (quality === '1080p') {
+      // Start converting now; friends can begin watching after the first few seconds.
+      $('open-room').disabled = true;
+      $('host-error').textContent = '';
+      toast('Getting your PC ready to convert…', 8000);
+      try {
+        const info = await window.circlewatch.transcodeStart(state.movie.path);
+        movie.duration = info.duration;
+        state.converting = { encoder: info.encoder, speed: 0, converted: 0, duration: info.duration, done: false };
+      } finally {
+        $('open-room').disabled = false;
+      }
+    }
+    send({ t: 'create', name: myName(), movie });
   } catch (err) {
     $('host-error').textContent = err.message;
   }
@@ -441,6 +489,12 @@ function renderLobby() {
     status = `Waiting for ${waiting} ${waiting === 1 ? 'friend' : 'friends'} to ${isStreaming() ? 'buffer' : 'finish copying'} the movie.`;
   } else {
     status = isHost ? 'Everyone is ready.' : 'Everyone is ready. Waiting for the host to press play.';
+  }
+  const conv = state.converting;
+  if (isHost && conv && !conv.done && conv.duration) {
+    const pct = Math.min(100, Math.round((conv.converted / conv.duration) * 100));
+    status += ` Converting to 1080p with your ${conv.encoder}: ${pct}%${conv.speed ? `, ${conv.speed.toFixed(1)}× real time` : ''}.`;
+    if (conv.speed && conv.speed < 1.1) status += ' That may be too slow to keep up.';
   }
   if (state.reconnecting) status = 'Connection lost. Reconnecting…';
   $('lobby-status').textContent = status;
@@ -536,7 +590,12 @@ async function moviePath() {
   if (!haveMovie()) return null;
   if (state.me === state.room.hostId) return state.movie.path;
   if (state.copy.done && !isStreaming()) return state.copy.path;
-  if (!state.streamUrl) state.streamUrl = await window.circlewatch.streamUrl(state.room.movie.name);
+  if (!state.streamUrl) {
+    const movie = state.room.movie;
+    state.streamUrl = is1080p()
+      ? await window.circlewatch.hlsUrl({ duration: movie.duration, segmentSeconds: movie.segmentSeconds })
+      : await window.circlewatch.streamUrl(movie.name);
+  }
   return state.streamUrl;
 }
 
@@ -658,8 +717,7 @@ function handleBuffering(pb, local, now, starving) {
   const done = state.copy && state.copy.done;
   // Seconds of movie ready ahead: what the player has buffered, or what has arrived in a row
   // from where it's reading (movie size / length gives the bytes per second).
-  const bytesPerSecond = local.duration ? state.room.movie.size / local.duration : 0;
-  const aheadSecs = bytesPerSecond && state.transfer ? state.transfer.bytesAhead(local.position * bytesPerSecond) / bytesPerSecond : 0;
+  const aheadSecs = state.transfer ? state.transfer.aheadSeconds(local.position, local.duration || state.room.movie.duration) : 0;
   if (!pb.playing && pb.reason === 'buffering' && pb.by === state.me && (Math.max(local.cached, aheadSecs) >= 10 || done)) {
     send({ t: 'control', action: 'play', position: pb.position });
   }

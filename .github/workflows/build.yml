@@ -52,6 +52,19 @@ jobs:
           if (-not (Test-Path vendor/mpv/mpv.exe)) { throw 'mpv.exe missing after extracting' }
           vendor/mpv/mpv.exe --version | Select-Object -First 1
 
+      # Bundle ffmpeg (used to convert movies to 1080p for streaming).
+      - name: Download ffmpeg for Windows
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download latest --repo BtbN/FFmpeg-Builds --pattern 'ffmpeg-master-latest-win64-gpl.zip' --output ffmpeg.zip
+          7z x ffmpeg.zip -offmpeg-tmp -y | Out-Null
+          New-Item -ItemType Directory -Force vendor/ffmpeg | Out-Null
+          Copy-Item ffmpeg-tmp/*/bin/ffmpeg.exe vendor/ffmpeg/
+          Copy-Item ffmpeg-tmp/*/LICENSE.txt vendor/ffmpeg/LICENSE.txt -ErrorAction SilentlyContinue
+          vendor/ffmpeg/ffmpeg.exe -hide_banner -version | Select-Object -First 1
+
       - name: Build installer
         run: npx electron-builder --win --publish never
 

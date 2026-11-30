@@ -221,4 +221,62 @@ class PieceStore extends EventEmitter {
   }
 }
 
-module.exports = { PIECE_SIZE, safeFileName, pieceCount, pieceLength, sha256, MovieReader, PieceStore };
+// Friend side, 1080p streaming: stores the converted 4-second chunks as separate files in
+// "<movie name>.1080p/". Kept afterwards, so rewatching or rejoining doesn't fetch them again.
+class SegmentStore extends EventEmitter {
+  constructor(folder) {
+    super();
+    this.folder = folder;
+    this.dir = null;
+    this.have = null;
+    this.haveCount = 0;
+    this.count = 0;
+  }
+
+  segPath(i) {
+    return path.join(this.dir, `seg${String(i).padStart(5, '0')}.ts`);
+  }
+
+  async open(name, count) {
+    this.count = Math.max(1, Math.min(100000, Number(count) || 1));
+    const base = safeFileName(name).replace(/\.[^.]+$/, '');
+    this.dir = path.join(this.folder, `${base}.1080p`);
+    await fs.mkdir(this.dir, { recursive: true });
+    this.have = new Uint8Array(this.count);
+    this.haveCount = 0;
+    for (const f of await fs.readdir(this.dir)) {
+      const m = /^seg(\d{5})\.ts$/.exec(f);
+      if (m && Number(m[1]) < this.count) {
+        this.have[Number(m[1])] = 1;
+        this.haveCount++;
+      }
+    }
+    return { have: Buffer.from(this.have).toString('base64'), done: false, path: this.dir };
+  }
+
+  has(i) {
+    return !!(this.have && this.have[i]);
+  }
+
+  async writePiece(i, data) {
+    if (!(i >= 0 && i < this.count)) throw new Error('No such part');
+    if (this.have[i]) return { done: false, path: this.dir };
+    const buf = Buffer.from(data.buffer ? data.buffer : data, data.byteOffset || 0, data.byteLength);
+    // Write to a temporary name first, so a half-written chunk is never mistaken for a whole one.
+    await fs.writeFile(`${this.segPath(i)}.tmp`, buf);
+    await fs.rename(`${this.segPath(i)}.tmp`, this.segPath(i));
+    this.have[i] = 1;
+    this.haveCount++;
+    this.emit('piece', i);
+    return { done: false, path: this.dir };
+  }
+
+  async readPiece(i) {
+    if (!this.has(i)) throw new Error("Don't have that part yet");
+    return fs.readFile(this.segPath(i));
+  }
+
+  async close() {}
+}
+
+module.exports = { SegmentStore, PIECE_SIZE, safeFileName, pieceCount, pieceLength, sha256, MovieReader, PieceStore };

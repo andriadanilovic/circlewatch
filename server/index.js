@@ -153,6 +153,14 @@ function handle(ws, msg) {
         mode: m.mode === 'stream' ? 'stream' : 'download',
         quality: m.quality === '1080p' ? '1080p' : 'original',
       };
+      if (movie.quality === '1080p') {
+        // Friends need the length to know how many 4-second chunks there will be.
+        const duration = Number(m.duration);
+        if (!(duration > 0 && duration < 24 * 3600)) return send(ws, { t: 'error', msg: "Couldn't read the movie's length." });
+        movie.mode = 'stream';
+        movie.duration = duration;
+        movie.segmentSeconds = 4;
+      }
       if (!isValidMovie(movie)) return send(ws, { t: 'error', msg: 'Only video files can be shared.' });
       if (ws.room) leave(ws);
       const room = { code: makeCode(), movie, members: new Map(), banned: new Set(), playback: null };

@@ -5,8 +5,12 @@ Watch movies together, each on your own PC, in full quality. One person hosts a 
 ## Status
 
 - [x] Step 1: Start → Host → Lobby screens, room codes, joining
-- [x] Step 2: copy the movie from the host to friends (direct PC-to-PC), with progress rings.
-  Friends' copies are saved in `Videos/CircleWatch` and resume if interrupted.
+- [x] Step 2: BitTorrent-style sharing: 1 MB pieces, everyone passes on what they have (rarest
+  first), every piece checked against the host's SHA-256 fingerprint, resumes after interruptions.
+  Copies are saved in `Videos/CircleWatch`.
+- [x] Streaming: **Original** (play while the pieces arrive) or **1080p** (the host's PC converts
+  to 1080p in 4-second chunks with ffmpeg, using the graphics card when it can). The room pauses
+  automatically if someone's stream needs to catch up.
 - [x] Step 3: synced playback with mpv: 3-second countdown, anyone can play/pause/seek for everyone,
   automatic drift correction (small drifts: slight speed change; over 0.6 s: jump)
 - [x] Step 5: Windows installer (with mpv) built automatically on GitHub; tag `v*` to publish a release
@@ -74,6 +78,8 @@ Esc: leave full screen · M: mute · ↑ ↓: volume · C: subtitles
 
 ## Third-party software
 
-The Windows installer bundles [mpv](https://mpv.io) (a build from
+The Windows installer bundles [ffmpeg](https://ffmpeg.org) (a GPL build from
+[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds); source at https://ffmpeg.org/download.html)
+and [mpv](https://mpv.io) (a build from
 [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake)), licensed under
 the GPL-2.0-or-later. Its source code is available at https://github.com/mpv-player/mpv.

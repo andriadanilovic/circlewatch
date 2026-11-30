@@ -1,14 +1,26 @@
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { MovieReader, PieceStore, PIECE_SIZE } = require('./fileio');
-const { StreamServer } = require('./streamserver');
+const { MovieReader, PieceStore, SegmentStore, PIECE_SIZE } = require('./fileio');
+const { StreamServer, HlsServer } = require('./streamserver');
+const { Transcoder } = require('./transcoder');
 const { VIDEO_EXTENSIONS, isValidMovie } = require('./videos');
 const { Player } = require('./player');
 
 const reader = new MovieReader();
 let store = null; // friend's copy of the movie; created once the app is ready (needs the Videos folder)
 let streamServer = null;
+let segStore = null; // friend, 1080p: converted chunks
+let hlsServer = null;
+const transcoder = new Transcoder(); // host, 1080p
+
+function toMain(channel, data) {
+  if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(channel, data);
+}
+transcoder.on('segment', (seg) => toMain('transcode-segment', seg));
+transcoder.on('done', (count) => toMain('transcode-done', count));
+transcoder.on('progress', (p) => toMain('transcode-progress', p));
+transcoder.on('error', (msg) => toMain('transcode-error', msg));
 let mainWin = null;
 let player = null;
 const pickedPaths = new Set(); // only files the user chose may be hosted
@@ -49,7 +61,10 @@ function isInsideFolder(filePath, folder) {
 // The main screen runs the sync engine; the overlay shows the controls. Both talk to mpv here.
 ipcMain.handle('player-open', async (_e, filePath) => {
   // Only the movie the host picked, or a copy CircleWatch saved, can be played.
-  const isStream = streamServer && typeof filePath === 'string' && filePath.startsWith(`http://127.0.0.1:${streamServer.server.address().port}/${streamServer.token}/`);
+  const isStream =
+    typeof filePath === 'string' &&
+    ((streamServer && filePath.startsWith(`http://127.0.0.1:${streamServer.server.address().port}/${streamServer.token}/`)) ||
+      (hlsServer && filePath.startsWith(hlsServer.prefix)));
   if (!isStream && !pickedPaths.has(filePath) && !isInsideFolder(filePath, store.folder)) throw new Error('Not a CircleWatch movie');
   await player.open(filePath);
 });
@@ -119,6 +134,43 @@ ipcMain.handle('stream-url', async (_e, name) => {
   }
   return streamServer.url(name);
 });
+// ---- 1080p streaming ----
+// Host: convert the chosen movie in the background while friends watch.
+ipcMain.handle('transcode-start', async (_e, filePath) => {
+  if (!pickedPaths.has(filePath)) throw new Error('That file was not chosen to host');
+  return transcoder.start(filePath, path.join(app.getPath('temp'), `circlewatch-1080p-${process.pid}`));
+});
+ipcMain.handle('transcode-read', (_e, i) => transcoder.readSegment(Number(i)));
+ipcMain.handle('transcode-hashes', (_e, list) =>
+  (Array.isArray(list) ? list : []).slice(0, 512).map((i) => [i, transcoder.segments[i] && transcoder.segments[i].hash]).filter((x) => x[1]),
+);
+ipcMain.handle('transcode-stop', () => transcoder.stop());
+// Friend: keep the chunks, and play them through a local stream address.
+ipcMain.handle('seg-open', (_e, name, count) => {
+  segStore = new SegmentStore(store.folder);
+  return segStore.open(name, count);
+});
+ipcMain.handle('seg-write', (_e, i, data) => segStore.writePiece(Number(i), data));
+ipcMain.handle('seg-read', (_e, i) => segStore.readPiece(Number(i)));
+ipcMain.handle('seg-close', () => {
+  if (hlsServer) hlsServer.close();
+  hlsServer = null;
+});
+ipcMain.handle('hls-url', async (_e, info) => {
+  if (!hlsServer) {
+    hlsServer = new HlsServer(
+      segStore,
+      { duration: Number(info.duration), segmentSeconds: Number(info.segmentSeconds) },
+      (i) => toMain('stream-need', i),
+    );
+    await hlsServer.start();
+  }
+  return hlsServer.url();
+});
+ipcMain.handle('hls-final', (_e, n) => {
+  if (hlsServer) hlsServer.finalCount = Number(n);
+});
+
 ipcMain.handle('show-in-folder', (_e, filePath) => {
   if (isInsideFolder(filePath, store.folder)) shell.showItemInFolder(filePath);
 });

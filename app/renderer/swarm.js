@@ -83,6 +83,8 @@
      * @param {{name:string, size:number}} o.movie
      * @param {number} o.pieceSize
      * @param {'download'|'stream'} [o.mode]
+     * @param {{count:number, segmentSeconds:number}} [o.segments]  1080p: share converted 4-second
+     *        chunks (announced by the host as they're made) instead of 1 MB pieces of the file
      * @param {(to:string, data:object) => void} o.signal
      * @param {object} [o.store]  friend: { open, writePiece, readPiece, close }
      * @param {object} [o.host]   host:   { readPiece(i) -> {data, hash}, hashes(list) -> [[i, hash]] }
@@ -94,7 +96,10 @@
       Object.assign(this, { onProgress() {}, onDone() {}, onError() {}, mode: 'download' }, o);
       this.isHost = this.me === this.hostId;
       this.size = this.movie.size;
-      this.count = Math.ceil(this.size / this.pieceSize);
+      this.segmented = !!this.segments;
+      this.count = this.segmented ? this.segments.count : Math.ceil(this.size / this.pieceSize);
+      this.lengths = []; // segment mode: chunk sizes, known once the host has made them
+      this.finalCount = null; // segment mode: how many chunks there are in the end
       this.have = new Uint8Array(this.count);
       this.haveCount = 0;
       this.hashes = new Map(); // piece -> hex (from the host)
@@ -116,11 +121,13 @@
 
     async start() {
       if (this.isHost) {
-        this.have.fill(1);
-        this.haveCount = this.count;
+        if (!this.segmented) {
+          this.have.fill(1);
+          this.haveCount = this.count;
+        }
         this.finished = true;
       } else {
-        const info = await this.store.open(this.movie.name, this.size);
+        const info = await this.store.open(this.movie.name, this.segmented ? this.count : this.size);
         this.have = base64ToBytes(info.have).subarray(0, this.count);
         this.haveCount = this.have.reduce((a, b) => a + b, 0);
         this.path = info.path;
@@ -210,6 +217,12 @@
       ch.bufferedAmountLowThreshold = LOW_WATER;
       ch.onopen = () => {
         peer.open = true;
+        if (this.isHost && this.segmented) {
+          // Tell them about every chunk made so far (sizes and fingerprints).
+          const list = this.lengths.map((len, i) => [i, len, this.hashes.get(i)]).filter((x) => x[1]);
+          for (let k = 0; k < list.length; k += 500) this.sendJson(peer, { t: 'segs', l: list.slice(k, k + 500) });
+          if (this.finalCount != null) this.sendJson(peer, { t: 'final', n: this.finalCount });
+        }
         this.sendJson(peer, { t: 'bits', b: packBits(this.have) });
       };
       ch.onclose = () => {
@@ -259,6 +272,16 @@
       } else if (m.t === 'hreq' && this.isHost && Array.isArray(m.l)) {
         const list = m.l.filter((i) => Number.isInteger(i) && i >= 0 && i < this.count).slice(0, 512);
         this.host.hashes(list).then((pairs) => this.sendJson(peer, { t: 'h', l: pairs }), () => {});
+      } else if (m.t === 'segs' && peer.isHost && Array.isArray(m.l)) {
+        for (const [i, len, hash] of m.l) {
+          if (!(i >= 0 && i < this.count) || !(len > 0 && len < 64 * 1024 * 1024)) continue;
+          this.lengths[i] = len;
+          if (typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash)) this.hashes.set(i, hash);
+        }
+      } else if (m.t === 'final' && peer.isHost && m.n > 0 && m.n <= this.count) {
+        this.finalCount = m.n;
+        this.onFinal && this.onFinal(m.n);
+        this.checkFinished();
       } else if (m.t === 'h' && peer.isHost && Array.isArray(m.l)) {
         // Fingerprints are only accepted from the host.
         for (const [i, hash] of m.l) {
@@ -279,7 +302,8 @@
       const i = view.getUint32(0);
       const offset = view.getUint32(4);
       if (i >= this.count) return;
-      const len = Math.min(this.pieceSize, this.size - i * this.pieceSize);
+      const len = this.lengthOf(i);
+      if (!len) return;
       const chunk = new Uint8Array(buffer, HEADER);
       if (offset + chunk.byteLength > len) return;
       const key = `${peer.id}:${i}`;
@@ -336,7 +360,8 @@
       try {
         const res = await this.store.writePiece(i, data);
         this.path = res.path;
-        if (res.done && !this.finished) {
+        if (this.segmented) this.checkFinished();
+        else if (res.done && !this.finished) {
           this.finished = true;
           this.report(true);
           this.onDone(res.path);
@@ -346,6 +371,39 @@
       }
       this.report();
       this.tick();
+    }
+
+    lengthOf(i) {
+      if (this.segmented) return this.lengths[i] || 0;
+      return Math.min(this.pieceSize, this.size - i * this.pieceSize);
+    }
+
+    /** Segment mode: done once every chunk up to the final count is here. */
+    checkFinished() {
+      if (!this.segmented || this.finished || this.finalCount == null) return;
+      for (let i = 0; i < this.finalCount; i++) if (!this.have[i]) return;
+      this.finished = true;
+      this.report(true);
+      this.onDone(this.path);
+    }
+
+    /** Host, segment mode: a new chunk has been made. */
+    addSegment({ i, len, hash }) {
+      if (!(i >= 0 && i < this.count) || this.have[i]) return;
+      this.lengths[i] = len;
+      this.hashes.set(i, hash);
+      this.have[i] = 1;
+      this.haveCount++;
+      for (const peer of this.peers.values()) {
+        this.sendJson(peer, { t: 'segs', l: [[i, len, hash]] });
+        this.sendJson(peer, { t: 'have', i });
+      }
+    }
+
+    /** Host, segment mode: converting is finished; there are n chunks. */
+    setFinal(n) {
+      this.finalCount = Math.min(n, this.count);
+      for (const peer of this.peers.values()) this.sendJson(peer, { t: 'final', n: this.finalCount });
     }
 
     // ---------- sending pieces to others ----------
@@ -419,7 +477,7 @@
     /** Pieces the player needs soon (streaming), in order. */
     *urgentPieces() {
       if (this.mode !== 'stream') return;
-      for (let i = this.count - TAIL_PIECES; i < this.count; i++) if (i >= 0) yield i;
+      if (!this.segmented) for (let i = this.count - TAIL_PIECES; i < this.count; i++) if (i >= 0) yield i;
       const end = Math.min(this.count, this.urgentFrom + URGENT_WINDOW);
       for (let i = this.urgentFrom; i < end; i++) yield i;
     }
@@ -521,6 +579,20 @@
       this.tick();
     }
 
+    /** Seconds of movie already here, in a row, from this playback position. */
+    aheadSeconds(position, duration) {
+      if (this.finished) return Infinity;
+      if (this.segmented) {
+        const secs = this.segments.segmentSeconds;
+        let k = Math.floor(position / secs);
+        while (k < this.count && this.have[k]) k++;
+        return Math.max(0, k * secs - position);
+      }
+      if (!duration) return 0;
+      const bytesPerSecond = this.size / duration;
+      return this.bytesAhead(position * bytesPerSecond) / bytesPerSecond;
+    }
+
     /** Bytes already here, in a row, from this byte of the movie. */
     bytesAhead(fromByte) {
       const first = Math.max(0, Math.min(this.count - 1, Math.floor(fromByte / this.pieceSize)));
@@ -532,6 +604,11 @@
     /** Enough buffered to start streaming: the beginning and the end of the file. */
     get streamReady() {
       if (this.finished) return true;
+      if (this.segmented) {
+        // 1080p: the first 3 chunks (12 seconds).
+        for (let i = 0; i < Math.min(3, this.count); i++) if (!this.have[i]) return false;
+        return true;
+      }
       const head = Math.min(this.count, STREAM_READY_PIECES);
       for (let i = 0; i < head; i++) if (!this.have[i]) return false;
       for (let i = Math.max(0, this.count - TAIL_PIECES); i < this.count; i++) if (!this.have[i]) return false;
@@ -553,7 +630,7 @@
         return;
       }
       this.onProgress({
-        pct: (this.haveCount / this.count) * 100,
+        pct: Math.min(100, (this.haveCount / (this.finalCount || this.count)) * 100),
         haveCount: this.haveCount,
         count: this.count,
         bytesPerSec: this.speed.value,

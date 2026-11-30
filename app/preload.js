@@ -22,6 +22,27 @@ contextBridge.exposeInMainWorld('circlewatch', {
     close: () => ipcRenderer.invoke('store-close'),
   },
   streamUrl: (name) => ipcRenderer.invoke('stream-url', name),
+
+  // 1080p streaming. Host: convert in the background. Friend: store chunks, play them.
+  transcodeStart: (filePath) => ipcRenderer.invoke('transcode-start', filePath),
+  transcodeStop: () => ipcRenderer.invoke('transcode-stop'),
+  onTranscode: (fn) => {
+    for (const ev of ['segment', 'done', 'progress', 'error']) {
+      ipcRenderer.on(`transcode-${ev}`, (_e, data) => fn(ev, data));
+    }
+  },
+  segHost: {
+    readPiece: (i) => ipcRenderer.invoke('transcode-read', i),
+    hashes: (list) => ipcRenderer.invoke('transcode-hashes', list),
+  },
+  segStore: {
+    open: (name, count) => ipcRenderer.invoke('seg-open', name, count),
+    writePiece: (i, data) => ipcRenderer.invoke('seg-write', i, data),
+    readPiece: (i) => ipcRenderer.invoke('seg-read', i),
+    close: () => ipcRenderer.invoke('seg-close'),
+  },
+  hlsUrl: (info) => ipcRenderer.invoke('hls-url', info),
+  hlsFinal: (n) => ipcRenderer.invoke('hls-final', n),
   onStreamNeed: (fn) => ipcRenderer.on('stream-need', (_e, piece) => fn(piece)),
   showInFolder: (filePath) => ipcRenderer.invoke('show-in-folder', filePath),
 });

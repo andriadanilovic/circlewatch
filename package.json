@@ -1,7 +1,7 @@
 {
   "name": "circlewatch",
   "productName": "CircleWatch",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Watch movies together, each on your own PC, in full quality.",
   "main": "app/main.js",
   "private": true,
@@ -34,6 +34,15 @@
         "to": "mpv",
         "filter": [
           "**/*"
+        ]
+      },
+      {
+        "from": "vendor/ffmpeg",
+        "to": "ffmpeg",
+        "filter": [
+          "ffmpeg.exe",
+          "ffmpeg",
+          "LICENSE*"
         ]
       }
     ],
