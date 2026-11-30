@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws: wss:; style-src 'self'; img-src 'self' data:">
+  <title>CircleWatch</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button type="button" id="back" class="icon-btn" aria-label="Back" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+    </button>
+    <div class="brand">CircleWatch</div>
+    <label class="name-field">
+      <span>Your name</span>
+      <input id="my-name" type="text" maxlength="24" placeholder="Your name" autocomplete="off">
+    </label>
+  </header>
+
+  <!-- 1 · Start -->
+  <main id="screen-start" class="screen">
+    <div class="heading">
+      <h1>Movie night?</h1>
+      <p class="muted">Watch together, each on your own screen, in full quality.</p>
+    </div>
+    <div class="cards">
+      <button type="button" id="go-host" class="card card-button">
+        <span class="tile tile-blue">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z" class="fill"/></svg>
+        </span>
+        <span class="card-foot">
+          <span>
+            <span class="card-title">Host a movie</span>
+            <span class="muted small">Pick a file from your PC</span>
+          </span>
+          <svg class="arrow blue" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </span>
+      </button>
+      <form id="join-form" class="card">
+        <span class="tile tile-green">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
+        </span>
+        <label class="join">
+          <span class="card-title">Join a friend</span>
+          <span class="join-row">
+            <input id="join-code" type="text" placeholder="Room code" maxlength="7" autocomplete="off" spellcheck="false">
+            <button type="submit" class="square-btn green" aria-label="Join room">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            </button>
+          </span>
+        </label>
+      </form>
+    </div>
+    <p id="start-error" class="error" role="alert"></p>
+    <p class="footnote">Friends don't need the movie. It copies to them when they join.</p>
+  </main>
+
+  <!-- 2 · Host: pick a movie -->
+  <main id="screen-host" class="screen" hidden>
+    <h2>What are we watching?</h2>
+    <button type="button" id="dropzone" class="dropzone">
+      <span class="tile tile-blue big">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>
+      </span>
+      <span id="file-name" class="file-name">Drop a movie here</span>
+      <span id="file-meta" class="muted small">or click to browse your PC</span>
+    </button>
+    <div class="host-actions">
+      <p class="muted small">Big file? Open the room early so friends can start copying.</p>
+      <button type="button" id="open-room" class="primary" disabled>
+        Open the room
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+    </div>
+    <p id="host-error" class="error" role="alert"></p>
+  </main>
+
+  <!-- 3 · Lobby -->
+  <main id="screen-lobby" class="screen" hidden>
+    <div class="heading">
+      <h1 id="lobby-title"></h1>
+      <p id="lobby-meta" class="muted"></p>
+    </div>
+    <ul id="members" class="members"></ul>
+    <div class="lobby-actions">
+      <button type="button" id="play" class="primary" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>
+        Play when ready
+      </button>
+      <p id="lobby-status" class="muted small"></p>
+    </div>
+    <button type="button" id="copy-code" class="code-chip">
+      Invite code <strong id="room-code"></strong>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+    </button>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

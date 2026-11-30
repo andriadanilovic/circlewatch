@@ -1,0 +1,29 @@
+{
+  "name": "circlewatch",
+  "productName": "CircleWatch",
+  "version": "0.1.0",
+  "description": "Watch movies together, each on your own PC, in full quality.",
+  "main": "app/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "server": "node server/index.js",
+    "test": "node test/server.test.js",
+    "dist": "electron-builder"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.circlewatch",
+    "productName": "CircleWatch",
+    "files": ["app/**/*", "package.json"],
+    "win": { "target": "nsis" },
+    "mac": { "target": "dmg" },
+    "linux": { "target": "AppImage" }
+  }
+}

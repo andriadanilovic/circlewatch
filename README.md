@@ -1,0 +1,43 @@
+# CircleWatch
+
+Watch movies together, each on your own PC, in full quality. One person hosts a movie file, friends join with a room code, the file copies to them, and playback stays in sync.
+
+## Status
+
+- [x] Step 1: Start → Host → Lobby screens, room codes, joining
+- [ ] Step 2: copy the movie from the host to friends (P2P), with progress rings
+- [ ] Step 3: synced playback with mpv (play, pause, seek, drift correction)
+- [ ] Step 4: sidebar with chat and sync status
+- [ ] Step 5: Windows/Mac installers built automatically on GitHub
+
+## Run it locally
+
+You need [Node.js](https://nodejs.org) 20 or newer.
+
+```bash
+npm install
+```
+
+Start the room server in one terminal:
+
+```bash
+npm run server
+```
+
+Start the app in another (run it twice to try hosting and joining on one PC):
+
+```bash
+npm start
+```
+
+Run the server tests:
+
+```bash
+npm test
+```
+
+## Layout
+
+- `app/`: the Electron desktop app (`main.js` = window and file access, `renderer/` = the screens)
+- `server/`: the small room server (room codes, members, message relay; never carries the movie)
+- `test/`: tests
