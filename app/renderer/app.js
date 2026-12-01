@@ -124,6 +124,7 @@ function onMessage(msg) {
       state.me = msg.you;
       state.room = msg.room;
       state.drifts = {};
+      state.lengthSent = null;
       renderLobby();
       show('lobby');
       maybeOpenPlayer();
@@ -479,8 +480,111 @@ function closeViewer() {
   }
 }
 
+/** The movie's length for guests of a live stream: the host's player shares it. */
+function liveLength() {
+  const room = state.room;
+  if (!room) return 0;
+  return Number(room.length) || Number(room.movie.duration) || (room.hd && Number(room.hd.duration)) || 0;
+}
+
+let liveDrag = null; // position (s) while dragging the scrubber
+function renderLiveTime() {
+  if (!state.viewing || !state.room) return;
+  const pb = state.room.playback;
+  const length = liveLength();
+  const pos = liveDrag != null ? liveDrag : pb ? Math.max(0, expectedPosition(pb, serverNow())) : 0;
+  const shown = length ? Math.min(pos, length) : pos;
+  const frac = length ? Math.min(1, shown / length) : 0;
+  $('live-scrub-fill').style.width = `${frac * 100}%`;
+  $('live-scrub-knob').style.left = `${frac * 100}%`;
+  const scrub = $('live-scrub');
+  scrub.classList.toggle('disabled', !length || !pb);
+  scrub.setAttribute('aria-valuemax', String(Math.round(length)));
+  scrub.setAttribute('aria-valuenow', String(Math.round(shown)));
+  scrub.setAttribute('aria-valuetext', formatTime(shown));
+  const time = $('live-time');
+  time.replaceChildren(document.createTextNode(formatTime(shown)));
+  if (length) {
+    const total = document.createElement('span');
+    total.className = 'total';
+    total.textContent = ` / ${formatTime(length)}`;
+    time.append(total);
+  }
+}
+setInterval(renderLiveTime, 250);
+
+/** Jump the whole room (the host's player follows it, so everyone sees it live). */
+function liveSeek(position) {
+  const pb = state.room && state.room.playback;
+  const length = liveLength();
+  if (!pb) return;
+  const target = Math.max(0, length ? Math.min(position, length - 1) : position);
+  send({ t: 'control', action: 'seek', position: target });
+  toast(`Jumped to ${formatTime(target)} for everyone`, 1500);
+}
+function liveSkip(by) {
+  const pb = state.room && state.room.playback;
+  if (pb) liveSeek(expectedPosition(pb, serverNow()) + by);
+}
+
+(() => {
+  const scrub = $('live-scrub');
+  const tip = $('live-scrub-tip');
+  const at = (e) => {
+    const r = scrub.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    return { frac, pos: frac * liveLength() };
+  };
+  const showTip = (e) => {
+    if (!liveLength()) return (tip.hidden = true);
+    const { frac, pos } = at(e);
+    tip.hidden = false;
+    tip.textContent = formatTime(pos);
+    tip.style.left = `${frac * 100}%`;
+  };
+  scrub.addEventListener('pointermove', (e) => {
+    showTip(e);
+    if (liveDrag == null) return;
+    liveDrag = at(e).pos;
+    renderLiveTime();
+  });
+  scrub.addEventListener('pointerleave', () => liveDrag == null && (tip.hidden = true));
+  scrub.addEventListener('pointerdown', (e) => {
+    if (!liveLength() || !(state.room && state.room.playback)) return;
+    scrub.setPointerCapture(e.pointerId);
+    scrub.classList.add('dragging');
+    liveDrag = at(e).pos;
+    showTip(e);
+    renderLiveTime();
+  });
+  const end = () => {
+    if (liveDrag == null) return;
+    const target = liveDrag;
+    liveDrag = null;
+    scrub.classList.remove('dragging');
+    tip.hidden = true;
+    liveSeek(target);
+  };
+  scrub.addEventListener('pointerup', end);
+  scrub.addEventListener('pointercancel', () => {
+    liveDrag = null;
+    scrub.classList.remove('dragging');
+    tip.hidden = true;
+  });
+  scrub.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      e.stopPropagation();
+      liveSkip(e.key === 'ArrowLeft' ? -10 : 10);
+    }
+  });
+})();
+$('live-back').addEventListener('click', () => liveSkip(-10));
+$('live-fwd').addEventListener('click', () => liveSkip(10));
+
 function renderLive() {
   if (!state.viewing || !state.room) return;
+  renderLiveTime();
   const screen = state.screen;
   const host = memberById(state.room.hostId);
   const hostName = host ? host.name : 'The host';
@@ -552,11 +656,24 @@ $('live-chat-form').addEventListener('submit', (e) => {
   if (text) send({ t: 'chat', text });
   $('live-chat-input').value = '';
 });
+$('live-chat-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.stopPropagation();
+    $('live-chat-input').blur();
+  }
+});
 document.addEventListener('keydown', (e) => {
   if (!state.viewing || e.target === $('live-chat-input')) return;
   if (e.key === ' ') {
     e.preventDefault();
     $('live-toggle').click();
+  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    liveSkip(e.key === 'ArrowLeft' ? -10 : 10);
+  } else if (e.key === 't' || e.key === 'T') {
+    e.preventDefault();
+    nudgeLive();
+    $('live-chat-input').focus();
   } else if (e.key === 'f' || e.key === 'F') toggleLiveFullscreen();
   else if (e.key === 'Escape' && !document.fullscreenElement) closeViewer();
 });
@@ -716,6 +833,7 @@ function setMovie(file) {
   state.movie = file;
   $('file-name').textContent = file.name;
   $('file-meta').textContent = `${formatBytes(file.size)} · click to choose another file`;
+  $('dropzone').classList.add('has-file');
   $('open-room').disabled = false;
 }
 
@@ -824,7 +942,8 @@ function renderLobby() {
   $('lobby-title').textContent = prettyTitle(room.movie.name);
   const quality = room.movie.quality === '1080p' ? '1080p' : 'Original quality';
   const how = isScreen() ? `Live stream · ${quality}` : room.movie.mode === 'stream' ? `Streaming · ${quality}` : 'Download first';
-  $('lobby-meta').textContent = `${formatBytes(room.movie.size)} · ${how}`;
+  const people = `${room.members.length} ${room.members.length === 1 ? 'person' : 'people'}`;
+  $('lobby-meta').textContent = [formatBytes(room.movie.size), how, people].filter(Boolean).join(' · ');
   $('room-code').textContent = room.code;
 
   const list = $('members');
@@ -957,6 +1076,9 @@ $('update-btn').addEventListener('click', async () => {
   try {
     $('my-name').value = localStorage.getItem('name') || '';
   } catch {}
+  const nameAvatar = () => ($('name-avatar').textContent = ($('my-name').value.trim()[0] || '?').toUpperCase());
+  nameAvatar();
+  $('my-name').addEventListener('input', nameAvatar);
   $('my-name').addEventListener('change', () => {
     try {
       localStorage.setItem('name', $('my-name').value.trim());
@@ -1132,6 +1254,11 @@ async function tick() {
 
   await window.cwPlayer.apply(cmd);
   handleBuffering(pb, local, now, starving);
+  // Host: guests of a live stream need the movie's length to jump around.
+  if (state.me === state.room.hostId && local.duration > 0 && Math.abs((state.room.length || 0) - local.duration) >= 1 && state.lengthSent !== Math.round(local.duration)) {
+    state.lengthSent = Math.round(local.duration);
+    send({ t: 'length', length: local.duration });
+  }
 
   if (Date.now() - lastDriftSent > 2000) {
     lastDriftSent = Date.now();
@@ -1207,8 +1334,6 @@ window.cwPlayer.onAction((action) => {
   } else if (action.type === 'chat') {
     const text = String(action.text || '').trim();
     if (text) send({ t: 'chat', text });
-  } else if (action.type === 'player-window') {
-    switchPlayerMode('window');
   } else if (action.type === 'leave') {
     leaveRoom();
   }
@@ -1225,7 +1350,7 @@ async function switchPlayerMode(mode) {
     closePlayer();
     await maybeOpenPlayer();
   }
-  if (mode === 'window') toast('The movie now opens in its own player window. Pause and jumps there still apply to everyone.', 6000);
+  toast(mode === 'window' ? 'The movie opens in a separate window; this one stays open next to it.' : 'The movie opens in place of this window.', 5000);
 }
 $('separate-player').addEventListener('change', (e) => switchPlayerMode(e.target.checked ? 'window' : 'embedded'));
 window.cwPlayer.getMode().then((mode) => ($('separate-player').checked = mode === 'window'));

@@ -73,9 +73,8 @@ function createWindow() {
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWin = win;
-  // The movie opens in mpv's own window by default: the embedded view stays black on some
-  // Windows PCs. (A new setting name, so earlier "embedded" choices don't carry over.)
-  player = new Player(win, { mode: process.env.CIRCLEWATCH_PLAYER || loadSettings().playerView || 'window' });
+  // The movie opens in the app window's place by default ('embedded'), or as a second window.
+  player = new Player(win, { mode: process.env.CIRCLEWATCH_PLAYER || loadSettings().playerView || 'embedded' });
   win.on('closed', () => {
     player.close();
     mainWin = null;
@@ -87,7 +86,7 @@ function isInsideFolder(filePath, folder) {
 }
 
 // ---- Playback ----
-// The main screen runs the sync engine; the overlay shows the controls. Both talk to mpv here.
+// The main screen runs the sync engine and talks to mpv here; the controls live inside mpv.
 ipcMain.handle('player-open', async (_e, filePath) => {
   // Only the movie the host picked, or a copy CircleWatch saved, can be played.
   const isStream =
@@ -99,7 +98,7 @@ ipcMain.handle('player-open', async (_e, filePath) => {
 });
 ipcMain.handle('player-close', () => player.close());
 ipcMain.handle('player-fullscreen', () => player.toggleFullScreen(true));
-// "Picture black?": switch to mpv's own window (saved for next time) and reopen the movie.
+// In the app window's place, or as a second window (saved for next time).
 ipcMain.handle('player-mode', async (_e, mode) => {
   saveSettings({ playerView: mode === 'window' ? 'window' : 'embedded' });
   player.setMode(mode);
@@ -112,15 +111,8 @@ ipcMain.handle('player-log', () => {
 });
 ipcMain.handle('player-read', () => player.readState());
 ipcMain.handle('player-apply', (_e, cmd) => player.apply(cmd || {}));
-ipcMain.handle('player-local', (_e, action, value) => player.local(action, value));
-ipcMain.on('overlay-view', (_e, view) => player.sendToOverlay('view', view));
-ipcMain.on('overlay-toast', (_e, text) => player.sendToOverlay('toast', text));
-// Clicks and keys in the overlay go to the main screen, which shares them with the room.
-ipcMain.on('overlay-action', (_e, action) => {
-  if (action && action.type === 'fullscreen') return player.toggleFullScreen();
-  if (action && action.type === 'exit-fullscreen') return player.toggleFullScreen(false);
-  if (mainWin) mainWin.webContents.send('player-action', action);
-});
+ipcMain.on('player-view', (_e, view) => player.sendToOverlay('view', view));
+ipcMain.on('player-toast', (_e, text) => player.sendToOverlay('toast', text));
 
 async function describeFile(filePath) {
   const stat = await fs.stat(filePath);
@@ -224,10 +216,6 @@ ipcMain.handle('config', () => ({ serverUrl: SERVER_URL, pieceSize: PIECE_SIZE }
 async function playerCaptureSource() {
   const sources = await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 0, height: 0 } });
   const target = player && player.captureTarget();
-  if (target && target.hwnd) {
-    const found = sources.find((s) => s.id.startsWith(`window:${target.hwnd}:`));
-    return found || { id: `window:${target.hwnd}:0`, name: 'CircleWatch' };
-  }
   if (target && target.title) {
     const found = sources.find((s) => s.id.startsWith('window:') && s.name === target.title);
     if (found) return found;

@@ -1,21 +1,22 @@
+/* Same look as the desktop app: one dark theme, one accent for the main action. */
 :root {
-  --bg: #07070a;
-  --surface: #111116;
-  --border: #262630;
-  --border-strong: #3a3a44;
-  --text: #e6e6ea;
-  --muted: #a3a3ae;
-  --faint: #8a8a95;
+  --bg: #0b0b0e;
+  --surface: #141418;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text: #ededf0;
+  --muted: #9a9aa6;
+  --faint: #6e6e7a;
   --blue: #8fa6ff;
-  --blue-tile: #1b2140;
-  --primary-bg: #2b3878;
-  --primary-border: #4a5cb0;
-  --primary-text: #edeffa;
+  --blue-tile: rgba(143, 166, 255, 0.12);
+  --primary-bg: #8fa6ff;
+  --primary-border: transparent;
+  --primary-text: #0a0b14;
   --green: #7ee2a8;
   --amber: #f5b84b;
-  --track: #24242b;
-  --scrub: #c9cbe0;
-  --error: #ff9a8a;
+  --track: #23232b;
+  --scrub: #8fa6ff;
+  --error: #ff7c80;
   color-scheme: dark;
 }
 
@@ -65,10 +66,10 @@ p { margin: 0; }
   background: var(--surface); border: 1px solid var(--border); font-size: 17px;
 }
 .code-input { height: 64px !important; font-size: 28px !important; font-weight: 600; letter-spacing: 0.16em; text-align: center; text-transform: uppercase; border-color: var(--border-strong) !important; }
-.code-input::placeholder { color: #4a4a55; }
+.code-input::placeholder { color: var(--faint); }
 
 .primary {
-  height: 56px; border-radius: 28px; padding: 0 28px;
+  height: 56px; border-radius: 16px; padding: 0 28px;
   display: flex; align-items: center; justify-content: center; gap: 10px;
   background: var(--primary-bg); border: 1px solid var(--primary-border); color: var(--primary-text);
   font-size: 17px; font-weight: 600;
@@ -77,7 +78,7 @@ p { margin: 0; }
 .icon-btn {
   width: 44px; height: 44px; border-radius: 22px; position: relative;
   display: flex; align-items: center; justify-content: center;
-  background: transparent; border: 1px solid #2e2e36; color: #c9c9d1;
+  background: transparent; border: 1px solid var(--border-strong); color: var(--text);
 }
 .unread { position: absolute; right: 7px; top: 7px; width: 8px; height: 8px; border-radius: 4px; background: var(--blue); }
 .topline { display: flex; justify-content: space-between; align-items: center; }
@@ -135,7 +136,7 @@ p { margin: 0; }
 .below { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-bottom: env(safe-area-inset-bottom); }
 .info-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px 0; }
 .watch-title { font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badge { display: flex; align-items: center; gap: 8px; background: #16161b; border-radius: 8px; padding: 6px 10px; font-size: 12px; white-space: nowrap; flex: none; }
+.badge { display: flex; align-items: center; gap: 8px; background: var(--surface); border-radius: 8px; padding: 6px 10px; font-size: 12px; white-space: nowrap; flex: none; }
 .dot { width: 8px; height: 8px; border-radius: 4px; background: var(--muted); }
 .badge.ok .dot { background: var(--green); }
 .badge.warn .dot { background: var(--amber); }
@@ -143,7 +144,7 @@ p { margin: 0; }
 .scrub { position: relative; height: 24px; display: flex; align-items: center; touch-action: none; flex: 1; }
 .track { width: 100%; height: 4px; border-radius: 2px; background: #2a2a31; overflow: hidden; }
 .fill { height: 100%; width: 0; background: var(--scrub); }
-.knob { position: absolute; top: 4px; left: 0; width: 16px; height: 16px; margin-left: -8px; border-radius: 8px; background: var(--scrub); }
+.knob { position: absolute; top: 4px; left: 0; width: 16px; height: 16px; margin-left: -8px; border-radius: 8px; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
 .times { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .controls { display: flex; align-items: center; justify-content: center; gap: 28px; padding: 6px 0 4px; }
 .round { width: 48px; height: 48px; border-radius: 24px; border: none; background: transparent; color: #c9c9d1; display: flex; align-items: center; justify-content: center; }
@@ -152,8 +153,8 @@ p { margin: 0; }
 .round.big svg { width: 22px; height: 22px; }
 .round.big svg .fill-shape { fill: currentColor; stroke: none; }
 
-.chat { margin-top: 14px; flex: 1; min-height: 220px; display: flex; flex-direction: column; border-top: 1px solid #1e1e25; }
-.people-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 20px; border-bottom: 1px solid #1e1e25; }
+.chat { margin-top: 14px; flex: 1; min-height: 220px; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.people-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 20px; border-bottom: 1px solid var(--border); }
 .people-row .muted { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .avatars { display: flex; }
 .avatars .avatar { width: 28px; height: 28px; font-size: 12px; border: 2px solid var(--bg); margin-left: -8px; }
@@ -162,7 +163,7 @@ p { margin: 0; }
 .messages .empty { color: var(--faint); text-align: center; margin: auto 0; font-size: 13px; }
 .msg .name { font-weight: 600; margin-right: 6px; }
 .chat-form { display: flex; gap: 8px; padding: 10px 16px 14px; }
-.chat-form input { flex: 1; min-width: 0; height: 44px; padding: 0 16px; border-radius: 22px; background: var(--surface); border: 1px solid #2c2c33; font-size: 16px; }
+.chat-form input { flex: 1; min-width: 0; height: 44px; padding: 0 16px; border-radius: 22px; background: var(--surface); border: 1px solid var(--border-strong); font-size: 16px; }
 .send { width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; background: var(--primary-bg); border: 1px solid var(--primary-border); color: var(--primary-text); }
 
 /* Sideways: the video fills the screen; controls appear on tap */
@@ -178,7 +179,7 @@ p { margin: 0; }
 .watch.landscape .stage-top .title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .watch.landscape .stage-mid { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); gap: 40px; align-items: center; }
 .watch.landscape .stage-mid .round:not(.big) { background: rgba(22, 22, 27, 0.7); width: 52px; height: 52px; border-radius: 26px; }
-.watch.landscape .stage-mid .round.big { background: rgba(43, 56, 120, 0.9); }
+.watch.landscape .stage-mid .round.big { background: var(--primary-bg); }
 .watch.landscape .stage-bottom {
   position: absolute; left: 0; right: 0; bottom: 0; align-items: center; gap: 14px; font-size: 12px; font-variant-numeric: tabular-nums;
   padding: 10px max(20px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); background: rgba(0, 0, 0, 0.55);
@@ -187,15 +188,15 @@ p { margin: 0; }
 /* Sideways chat: a panel on the right */
 .watch.landscape.drawer .below {
   display: flex; position: fixed; top: 0; right: 0; bottom: 0; width: min(340px, 50vw); z-index: 5;
-  background: rgba(12, 12, 15, 0.97); border-left: 1px solid #22222a; padding-right: env(safe-area-inset-right);
+  background: rgba(12, 12, 15, 0.97); border-left: 1px solid var(--border); padding-right: env(safe-area-inset-right);
 }
 .watch.landscape.drawer .below > :not(.chat) { display: none; }
 .watch.landscape.drawer .chat { margin: 0; border: none; min-height: 0; }
 
 .global-toast {
   position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10;
-  max-width: calc(100% - 32px); background: #16161b; border: 1px solid var(--border); border-radius: 12px; padding: 10px 16px; font-size: 14px;
+  max-width: calc(100% - 32px); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 16px; font-size: 14px;
 }
 
-/* Live screen share from the host's PC: no timeline to scrub (the host's player has it). */
-#screen-watch.live .scrub, #screen-watch.live .t-total { visibility: hidden; }
+/* Live screen share: the timeline shows once the host's player has shared the movie's length. */
+#screen-watch.live.no-length .scrub, #screen-watch.live.no-length .t-total { visibility: hidden; }

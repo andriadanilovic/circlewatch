@@ -678,7 +678,11 @@
           () => ($('tap-start').hidden = false),
         );
       }
-      return renderWatch(pb, now, { position: Math.max(0, expectedPosition(pb, now)), duration: 0 });
+      // The host's player shares the movie's length, so phones can jump around too.
+      const length = Number(state.room.length) || 0;
+      $('screen-watch').classList.toggle('no-length', !length);
+      const at = Math.max(0, expectedPosition(pb, now));
+      return renderWatch(pb, now, { position: length ? Math.min(at, length) : at, duration: length });
     }
     const local = localState();
     if (video.readyState === 0) return renderWatch(pb, now, local); // still loading
@@ -768,21 +772,23 @@
   }
 
   let dragging = null;
+  // Live stream: the length the host's player shared; otherwise the video's own.
+  const scrubLength = () => (isScreen() ? Number(state.room && state.room.length) || 0 : localState().duration || 0);
   for (const scrub of $$('.scrub')) {
     const pos = (e) => {
       const r = scrub.getBoundingClientRect();
-      return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (localState().duration || 0);
+      return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * scrubLength();
     };
     scrub.addEventListener('pointerdown', (e) => {
-      if (!localState().duration) return;
+      if (!scrubLength()) return;
       scrub.setPointerCapture(e.pointerId);
       dragging = pos(e);
-      renderTimes(dragging, localState().duration);
+      renderTimes(dragging, scrubLength());
     });
     scrub.addEventListener('pointermove', (e) => {
       if (dragging == null) return;
       dragging = pos(e);
-      renderTimes(dragging, localState().duration);
+      renderTimes(dragging, scrubLength());
     });
     scrub.addEventListener('pointerup', () => {
       if (dragging == null) return;

@@ -12,7 +12,9 @@ Watch movies together, each on your own PC, in full quality. One person hosts a 
   to 1080p in 4-second chunks with ffmpeg, using the graphics card when it can). The room pauses
   automatically if someone's stream needs to catch up.
 - [x] Step 3: synced playback with mpv: 3-second countdown, anyone can play/pause/seek for everyone,
-  automatic drift correction (small drifts: slight speed change; over 0.6 s: jump)
+  automatic drift correction (small drifts: slight speed change; over 0.6 s: jump). Guests of a
+  live stream (PCs and phones) get a full timeline too: their jumps move the host's player, so
+  everyone sees them live. The host's player shares the movie's length with the room for this.
 - [x] Step 5: Windows installer (with mpv) built automatically on GitHub; tag `v*` to publish a release
 - [x] Chat and people sidebar in the player (T or the chat button)
 - [x] Phones: a web app at the room server's address (`/join/ROOM-CODE`). Phones can join and
@@ -24,10 +26,13 @@ Watch movies together, each on your own PC, in full quality. One person hosts a 
   **Original** quality or **1080p**. Nobody copies the file. **Download first** is still there.
   (The older file-streaming modes still work for rooms that phones host.)
 - [x] The host can start a movie alone; friends who join later come straight in.
-- [x] Stream sound is only the movie player's (Windows process capture, `native/movie-audio.cpp`), so voice chat on the host's PC isn't sent back to friends. The movie opens in its own player window by default (the embedded view was black on some PCs).
-- [x] The host's player window uses CircleWatch's own controls (`app/mpv-ui/circlewatch-ui.lua`,
-  replacing mpv's stock bar): room status, LIVE badge, chat bubbles and the start countdown.
-  Set `CIRCLEWATCH_MPV_STOCK_UI=1` to get mpv's original controls back.
+- [x] Stream sound is only the movie player's (Windows process capture, `native/movie-audio.cpp`), so voice chat on the host's PC isn't sent back to friends.
+- [x] The player is always mpv's own window (drawing into an Electron window stayed black on some
+  graphics cards). By default it takes the app window's place and size, and the app window steps
+  aside until the movie closes; **Play in a separate window** in the lobby keeps both open.
+- [x] The player uses CircleWatch's own controls (`app/mpv-ui/circlewatch-ui.lua`, replacing
+  mpv's stock bar): room status, LIVE badge, chat bubbles, typing a chat message (T or the chat
+  button) and the start countdown. Set `CIRCLEWATCH_MPV_STOCK_UI=1` for mpv's original controls.
 - [x] In-app updates: the **Check for updates** button at the top downloads a new release and
   restarts into it (installed app only).
 
@@ -84,8 +89,8 @@ npm test
 
 ## Player shortcuts
 
-Space or K: play/pause for everyone · ← →: jump 10 s · F or double-click: full screen ·
-Esc: leave full screen · M: mute · ↑ ↓: volume · C: subtitles
+Space: play/pause for everyone · ← →: jump 10 s for everyone · T: chat · F or double-click: full
+screen · Esc: leave full screen · M: mute · ↑ ↓: volume (player window)
 
 ## Phones
 

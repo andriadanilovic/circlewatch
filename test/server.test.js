@@ -168,6 +168,19 @@ async function waitForServer(tries = 50) {
     assert.equal((await fetch(`http://localhost:${PORT}/shared/screenshare.js`)).status, 200);
     console.log('ok  screen-share rooms: alone start, old apps asked to update, signals relayed');
 
+    // Guests of a live stream can jump: the host shares the movie's length, a guest's jump
+    // reaches everyone (the host's player follows it, so the stream shows it live).
+    viewer.send2({ t: 'length', length: 5400 });
+    sharer.send2({ t: 'length', length: 5400.4 });
+    const withLength = await viewer.next((m) => m.t === 'room' && m.room.length);
+    assert.equal(withLength.room.length, 5400.4, 'only the host can set the length');
+    viewer.send2({ t: 'control', action: 'seek', position: 1234 });
+    const jumped = await sharer.next((m) => m.t === 'playback' && m.playback.action === 'seek');
+    assert.equal(jumped.playback.position, 1234);
+    assert.equal(jumped.playback.by, viewerJoined.you);
+    assert.equal((await viewer.next((m) => m.t === 'playback' && m.playback.action === 'seek')).playback.position, 1234);
+    console.log('ok  live stream: host shares the length, a guest jump reaches everyone');
+
     const guesser = await client();
     for (let i = 0; i < 9; i++) {
       guesser.send2({ t: 'join', code: `ZZZ-ZZ${i + 2}`, name: 'G' });

@@ -1,5 +1,5 @@
 // Runs mpv (the video player) and talks to it over its JSON IPC channel.
-// mpv only draws the video; all controls are CircleWatch's own.
+// mpv shows the movie in its own window; the controls are CircleWatch's (mpv-ui/circlewatch-ui.lua).
 
 const { spawn } = require('node:child_process');
 const { EventEmitter } = require('node:events');
@@ -53,51 +53,36 @@ class Mpv extends EventEmitter {
 
   /**
    * @param {object} opts
-   * @param {string|number} [opts.wid]  native window to draw into
-   * @param {string[]} [opts.extraArgs]
+   * @param {{title:string, geometry:string, maximized?:boolean}} opts.ownWindow  mpv's own window,
+   *        with CircleWatch's controls (circlewatch-ui.lua) unless CIRCLEWATCH_MPV_STOCK_UI=1
    */
-  /**
-   * @param {object} opts
-   * @param {string} [opts.wid]  draw into this window (CircleWatch's controls float on top)
-   * @param {{title:string, geometry:string}} [opts.ownWindow]  instead: mpv's own normal window,
-   *        with mpv's own controls (the "separate player window" mode)
-   */
-  async start({ wid, ownWindow, logFile, extraArgs = [] } = {}) {
+  async start({ ownWindow, logFile, extraArgs = [] } = {}) {
     const socketPath = ipcPath();
-    const uiScript = ownWindow && process.env.CIRCLEWATCH_MPV_STOCK_UI !== '1' ? findUiScript() : null;
-    const inputArgs = ownWindow
-      ? [
-          `--title=${ownWindow.title}`,
-          `--geometry=${ownWindow.geometry}`,
-          '--osd-level=1',
-          ...(uiScript
-            ? [
-                // Our control bar instead of mpv's stock one (falls back to mpv's if the file is missing).
-                '--osc=no',
-                `--script=${uiScript}`,
-                '--osd-bar=no',
-                '--osd-on-seek=no',
-                // mpv's own short messages (e.g. volume from the keyboard), in CircleWatch's style.
-                '--osd-font=Segoe UI',
-                '--osd-font-size=30',
-                '--osd-color=#E6E6EA',
-                '--osd-border-color=#99000000',
-                '--osd-border-size=1.5',
-                '--osd-shadow-offset=0',
-                '--osd-margin-x=28',
-                '--osd-margin-y=24',
-              ]
-            : []),
-        ]
-      : [
-          // Our overlay handles all mouse and keyboard input.
-          '--no-osc',
-          '--osd-level=0',
-          '--input-default-bindings=no',
-          '--input-vo-keyboard=no',
-          '--input-cursor=no',
-          '--cursor-autohide=no',
-        ];
+    const uiScript = process.env.CIRCLEWATCH_MPV_STOCK_UI !== '1' ? findUiScript() : null;
+    const inputArgs = [
+      `--title=${ownWindow.title}`,
+      `--geometry=${ownWindow.geometry}`,
+      ...(ownWindow.maximized ? ['--window-maximized=yes'] : []),
+      '--osd-level=1',
+      ...(uiScript
+        ? [
+            // Our control bar instead of mpv's stock one (falls back to mpv's if the file is missing).
+            '--osc=no',
+            `--script=${uiScript}`,
+            '--osd-bar=no',
+            '--osd-on-seek=no',
+            // mpv's own short messages (e.g. volume from the keyboard), in CircleWatch's style.
+            '--osd-font=Segoe UI',
+            '--osd-font-size=30',
+            '--osd-color=#EDEDF0',
+            '--osd-border-color=#99000000',
+            '--osd-border-size=1.5',
+            '--osd-shadow-offset=0',
+            '--osd-margin-x=28',
+            '--osd-margin-y=24',
+          ]
+        : []),
+    ];
     const args = [
       '--idle=yes',
       '--keep-open=yes',
@@ -116,7 +101,6 @@ class Mpv extends EventEmitter {
       '--demuxer-readahead-secs=30',
       '--demuxer-max-bytes=512MiB',
       '--cache-pause-wait=3',
-      ...(wid !== undefined ? [`--wid=${wid}`] : []),
       ...extraArgs,
     ];
     // Not windowsHide: on Windows that flag hides the first window the program shows, which for

@@ -1,14 +1,16 @@
--- CircleWatch's controls inside mpv's own player window (the host's default view).
--- Replaces mpv's stock control bar with one that matches the guests' screen: a soft gradient,
--- a slim accent scrubber, round translucent buttons, the room's sync status, chat bubbles and
--- the start countdown.
+-- CircleWatch's controls inside mpv's player window.
+-- Replaces mpv's stock control bar with one that matches the app: a soft gradient, a slim
+-- accent scrubber, round translucent buttons, the room's sync status, chat (bubbles, and typing
+-- with T or the chat button) and the start countdown.
 --
 -- Pause and jumps made here go through mpv as usual, so CircleWatch's player.js still sees
 -- them and shares them with the whole room. The app sends the room's state with
 --   script-message circlewatch-view <json>   and   script-message circlewatch-toast <text>
+-- and a typed chat message goes back as the property user-data/circlewatch/chat ("<n>\n<text>").
 
 local utils = require 'mp.utils'
 local msg = require 'mp.msg'
+local hasInput, input = pcall(require, 'mp.input') -- typing a chat message (mpv 0.39+)
 
 local FONT = 'Segoe UI'
 local IDLE_SECS = 2.5
@@ -16,19 +18,19 @@ local TICK = 0.05
 
 -- Colours (ASS colours are BBGGRR).
 local C = {
-  text = 'EAE6E6',     -- #e6e6ea
-  muted = 'AEA3A3',    -- #a3a3ae
-  faint = '958A8A',    -- #8a8a95
+  text = 'F0EDED',     -- #ededf0
+  muted = 'A69A9A',    -- #9a9aa6
+  faint = '7A6E6E',    -- #6e6e7a
   accent = 'FFA68F',   -- #8fa6ff
-  primary = '78382B',  -- #2b3878
-  primaryBorder = 'B05C4A', -- #4a5cb0
+  accentHover = 'FFB8A6', -- #a6b8ff
+  onAccent = '140B0A', -- #0a0b14
   white = 'FFFFFF',
   black = '000000',
-  surface = '1B1616',  -- #16161b
+  surface = '181414',  -- #141418
   green = 'A8E27E',    -- #7ee2a8
   amber = '4BB8F5',    -- #f5b84b
-  live = '808AFF',     -- #ff8a80
-  liveDot = '525FFF',  -- #ff5f52
+  live = '807CFF',     -- #ff7c80
+  liveDot = '5C5CFF',  -- #ff5c5c
 }
 
 local overlay = mp.create_osd_overlay('ass-events')
@@ -187,6 +189,9 @@ local function icon(name, cx, cy, size, color, alpha)
         { x + sx * t, y + sy * L }, { x, y + sy * L },
       }))
     end
+  elseif name == 'chat' then
+    outline(color, alpha, 1.8 * k, rrectPath(ox + 3.5 * k, oy + 4.5 * k, 17 * k, 12.5 * k, 3.5 * k))
+    shape(color, alpha, P({ { 7.5, 16.4 }, { 11.5, 16.4 }, { 7.2, 20.2 } }))
   elseif name == 'close' then
     line(6.5, 6.5, 17.5, 17.5, 2.1)
     line(17.5, 6.5, 6.5, 17.5, 2.1)
@@ -225,13 +230,12 @@ local function button(id, cx, cy, size, iconName, opts)
   local hover = mx >= cx - size / 2 and mx <= cx + size / 2 and my >= cy - size / 2 and my <= cy + size / 2
   local rad = size / 2
   if opts.primary then
-    shape(hover and '8C4233' or C.primary, A(0), circlePath(cx, cy, rad))
-    outline(C.primaryBorder, A(0), math.max(1, size / 48), circlePath(cx, cy, rad))
+    shape(hover and C.accentHover or C.accent, A(0), circlePath(cx, cy, rad))
   else
     shape(C.white, A(hover and 214 or 235), circlePath(cx, cy, rad))
     outline(C.white, A(225), math.max(1, size / 44), circlePath(cx, cy, rad))
   end
-  icon(iconName, cx + (opts.nudge or 0), cy, size * (opts.iconScale or 0.46), opts.primary and 'FAEFED' or C.text, A(0))
+  icon(iconName, cx + (opts.nudge or 0), cy, size * (opts.iconScale or 0.46), opts.primary and C.onAccent or C.text, A(0))
   hits[#hits + 1] = { x = cx - rad, y = cy - rad, w = size, h = size, id = id }
 end
 
@@ -302,6 +306,10 @@ local function render()
     local btn = 40 * s
     button('close', W - pad - btn / 2, topY + 2 * s, btn, 'close')
     local right = W - pad - btn - 12 * s
+    if view then
+      button('chat', right - btn / 2, topY + 2 * s, btn, 'chat', { iconScale = 0.5 })
+      right = right - btn - 12 * s
+    end
     local ph = 30 * s
     local statusText, statusColor = roomStatus()
     if statusText then
@@ -497,6 +505,24 @@ local function showToast(textValue)
   toast = { text = tostring(textValue), t = now() }
 end
 
+-- Typing a chat message: mpv's input line at the bottom; Enter sends it to the room.
+local chatSent = 0
+local function openChat()
+  if not view then return end
+  if not hasInput then showToast('Chat from the CircleWatch window'); return end
+  input.get({
+    prompt = 'Message:',
+    submit = function(textValue)
+      textValue = tostring(textValue or ''):gsub('^%s+', ''):gsub('%s+$', '')
+      if textValue ~= '' then
+        chatSent = chatSent + 1
+        mp.set_property('user-data/circlewatch/chat', chatSent .. '\n' .. textValue)
+      end
+      input.terminate()
+    end,
+  })
+end
+
 local function cycleSubs()
   mp.commandv('cycle', 'sub')
   mp.add_timeout(0.15, function()
@@ -532,6 +558,7 @@ local function onDown()
     elseif id == 'fullscreen' then mp.commandv('cycle', 'fullscreen')
     elseif id == 'mute' then mp.commandv('cycle', 'mute')
     elseif id == 'subs' then cycleSubs()
+    elseif id == 'chat' then openChat()
     elseif id == 'close' then mp.commandv('quit')
     end
   end
@@ -566,6 +593,8 @@ local function wheel(delta)
   local v = clamp((st.volume or 0) + delta, 0, 100)
   mp.set_property_number('volume', v)
 end
+
+mp.add_key_binding('t', 'cw-chat', openChat)
 
 mp.set_key_bindings({
   { 'mouse_move', onMove },

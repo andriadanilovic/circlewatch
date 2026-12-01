@@ -75,6 +75,7 @@ function roomView(room) {
     movie: room.movie,
     playback: room.playback,
     hd: room.hd, // the 1080p version (4-second chunks), if there is one: { duration, segmentSeconds }
+    length: room.length, // the movie's length in seconds, once the host's player knows it
     members: [...room.members.values()].map(({ id, name, color, progress, ready, device, ws }) => ({ id, name, color, progress, ready, device, away: !ws })),
   };
 }
@@ -212,7 +213,7 @@ function handle(ws, msg) {
       }
       if (!isValidMovie(movie)) return send(ws, { t: 'error', msg: 'Only video files can be shared.' });
       if (ws.room) leave(ws);
-      const room = { code: makeCode(), movie, members: new Map(), banned: new Set(), playback: null, chat: [], hd: null };
+      const room = { code: makeCode(), movie, members: new Map(), banned: new Set(), playback: null, chat: [], hd: null, length: null };
       if (movie.quality === '1080p' && movie.mode === 'stream') room.hd ={ duration: movie.duration, segmentSeconds: 4 };
       const me = addMember(room, ws, msg.name, 100, msg.device);
       me.ready = true;
@@ -268,6 +269,16 @@ function handle(ws, msg) {
       const duration = Number(msg.duration);
       if (!room || ws.member.id !== room.hostId || room.hd || !(duration > 0 && duration < 24 * 3600)) return;
       room.hd = { duration, segmentSeconds: 4 };
+      broadcastRoom(room);
+      break;
+    }
+    case 'length': {
+      // The host's player read the movie's length: guests of a live stream need it to jump around.
+      const room = ws.room;
+      const length = Number(msg.length);
+      if (!room || ws.member.id !== room.hostId || !(length > 0 && length < 24 * 3600)) return;
+      if (room.length && Math.abs(room.length - length) < 1) return;
+      room.length = length;
       broadcastRoom(room);
       break;
     }

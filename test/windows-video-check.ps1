@@ -34,10 +34,8 @@ function Shot($name) {
 }
 
 $variants = @(
-  @{ name = 'a-old-hidden-window'; env = @{ CIRCLEWATCH_MPV_HIDE = '1' } },
-  @{ name = 'b-fixed'; env = @{} },
-  @{ name = 'c-separate-window'; env = @{ CIRCLEWATCH_PLAYER = 'window' } },
-  @{ name = 'd-fixed-no-dcomp'; env = @{ CIRCLEWATCH_DCOMP = 'off' } }
+  @{ name = 'a-in-app-window'; env = @{ CIRCLEWATCH_PLAYER = 'embedded' } },
+  @{ name = 'b-separate-window'; env = @{ CIRCLEWATCH_PLAYER = 'window' } }
 )
 foreach ($v in $variants) {
   $env:CIRCLEWATCH_TEST_PLAY = $movie

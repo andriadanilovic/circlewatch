@@ -73,9 +73,8 @@ contextBridge.exposeInMainWorld('cwPlayer', {
   showLog: () => ipcRenderer.invoke('player-log'),
   read: () => ipcRenderer.invoke('player-read'),
   apply: (cmd) => ipcRenderer.invoke('player-apply', cmd),
-  local: (action, value) => ipcRenderer.invoke('player-local', action, value),
-  updateOverlay: (view) => ipcRenderer.send('overlay-view', view),
-  toast: (text) => ipcRenderer.send('overlay-toast', text),
+  updateOverlay: (view) => ipcRenderer.send('player-view', view),
+  toast: (text) => ipcRenderer.send('player-toast', text),
   onAction: (fn) => ipcRenderer.on('player-action', (_e, action) => fn(action)),
   onClosed: (fn) => ipcRenderer.on('player-closed', () => fn()),
 });
