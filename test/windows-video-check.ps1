@@ -14,6 +14,23 @@ function Shot($name) {
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
   $bmp.Save("out/$name.png")
+  # A small copy printed into the log (the log is readable even where downloads aren't).
+  $small = New-Object System.Drawing.Bitmap $bmp, 480, 270
+  $ms = New-Object System.IO.MemoryStream
+  $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+  Write-Host "IMAGE-BEGIN $name"
+  Write-Host ([Convert]::ToBase64String($ms.ToArray()))
+  Write-Host "IMAGE-END $name"
+  # How colourful is the screen? The test video is bright colour bars; a black picture isn't.
+  $colourful = 0; $samples = 0
+  for ($x = 0; $x -lt $small.Width; $x += 6) {
+    for ($y = 0; $y -lt $small.Height; $y += 6) {
+      $c = $small.GetPixel($x, $y); $samples++
+      $max = [Math]::Max($c.R, [Math]::Max($c.G, $c.B)); $min = [Math]::Min($c.R, [Math]::Min($c.G, $c.B))
+      if ($max - $min -gt 80) { $colourful++ }
+    }
+  }
+  Write-Host ("RESULT {0}: {1:N0}% of the screen is strongly coloured" -f $name, (100 * $colourful / $samples))
 }
 
 $variants = @(
