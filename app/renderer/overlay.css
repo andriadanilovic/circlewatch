@@ -123,3 +123,6 @@ body.sidebar-open .bar.top, body.sidebar-open .bar.bottom { opacity: 1; pointer-
   background: #16161b; border: 1px solid #2c2c33; color: var(--text); font-size: 14px;
 }
 .send { width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; background: var(--primary-bg); border: 1px solid var(--primary-border); color: var(--primary-text); }
+
+.text-btn { height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 12px; }
+.text-btn:hover { color: var(--text); }

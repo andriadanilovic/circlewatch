@@ -41,22 +41,34 @@ class Mpv extends EventEmitter {
    * @param {string|number} [opts.wid]  native window to draw into
    * @param {string[]} [opts.extraArgs]
    */
-  async start({ wid, extraArgs = [] } = {}) {
+  /**
+   * @param {object} opts
+   * @param {string} [opts.wid]  draw into this window (CircleWatch's controls float on top)
+   * @param {{title:string, geometry:string}} [opts.ownWindow]  instead: mpv's own normal window,
+   *        with mpv's own controls (the "separate player window" mode)
+   */
+  async start({ wid, ownWindow, extraArgs = [] } = {}) {
     const socketPath = ipcPath();
+    const inputArgs = ownWindow
+      ? [`--title=${ownWindow.title}`, `--geometry=${ownWindow.geometry}`, '--osd-level=1']
+      : [
+          // Our overlay handles all mouse and keyboard input.
+          '--no-osc',
+          '--osd-level=0',
+          '--input-default-bindings=no',
+          '--input-vo-keyboard=no',
+          '--input-cursor=no',
+          '--cursor-autohide=no',
+        ];
     const args = [
       '--idle=yes',
       '--keep-open=yes',
       '--pause',
       '--force-window=yes',
       `--input-ipc-server=${socketPath}`,
-      // Our overlay handles all mouse and keyboard input.
-      '--no-osc',
-      '--osd-level=0',
-      '--input-default-bindings=no',
-      '--input-vo-keyboard=no',
-      '--input-cursor=no',
-      '--cursor-autohide=no',
+      ...inputArgs,
       '--no-terminal',
+      ...(process.env.CIRCLEWATCH_MPV_LOG ? [`--log-file=${process.env.CIRCLEWATCH_MPV_LOG}`] : []),
       // Quality: hardware decoding where safe, precise seeks, pitch-correct speed changes.
       '--hwdec=auto-safe',
       '--hr-seek=yes',
@@ -69,7 +81,10 @@ class Mpv extends EventEmitter {
       ...(wid !== undefined ? [`--wid=${wid}`] : []),
       ...extraArgs,
     ];
-    this.proc = spawn(findMpv(), args, { stdio: 'ignore', windowsHide: true });
+    // Not windowsHide: on Windows that flag hides the first window the program shows, which for
+    // mpv is the video itself (that was the "sound but black picture" bug). mpv.exe is a
+    // windowed program, so there's no console window to hide anyway.
+    this.proc = spawn(findMpv(), args, { stdio: 'ignore', windowsHide: process.env.CIRCLEWATCH_MPV_HIDE === '1' /* diagnostics: the old behaviour */ });
     this.proc.on('exit', (code) => {
       this.proc = null;
       this.emit('exit', code);

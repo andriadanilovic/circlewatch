@@ -850,6 +850,8 @@ window.cwPlayer.onAction((action) => {
   } else if (action.type === 'chat') {
     const text = String(action.text || '').trim();
     if (text) send({ t: 'chat', text });
+  } else if (action.type === 'player-window') {
+    switchPlayerMode('window');
   } else if (action.type === 'leave') {
     leaveRoom();
   }
@@ -857,3 +859,16 @@ window.cwPlayer.onAction((action) => {
 
 // Lobby: refresh the connection status every couple of seconds while waiting.
 setInterval(() => state.room && !state.playerOpen && renderLobby(), 2000);
+
+// "No picture?": show the movie in mpv's own window instead (remembered for next time).
+async function switchPlayerMode(mode) {
+  await window.cwPlayer.setMode(mode);
+  $('separate-player').checked = mode === 'window';
+  if (state.playerOpen) {
+    closePlayer();
+    await maybeOpenPlayer();
+  }
+  if (mode === 'window') toast('The movie now opens in its own player window. Pause and jumps there still apply to everyone.', 6000);
+}
+$('separate-player').addEventListener('change', (e) => switchPlayerMode(e.target.checked ? 'window' : 'embedded'));
+window.cwPlayer.getMode().then((mode) => ($('separate-player').checked = mode === 'window'));

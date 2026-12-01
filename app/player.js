@@ -2,6 +2,10 @@
 // web page in it: on Windows a web page's drawing layer would sit on top of the video and hide
 // it). A see-through "overlay" window floats over the video window with CircleWatch's controls.
 // The main window is hidden while the movie plays and comes back afterwards.
+//
+// "Separate player window" mode (a fallback, chosen in the player or the lobby): mpv shows the
+// movie in its own normal window with its own controls, and the main window stays open for chat.
+// Pauses and jumps made in mpv's window are passed to the room, so they still apply to everyone.
 
 const { BaseWindow, BrowserWindow } = require('electron');
 const path = require('node:path');
@@ -16,8 +20,12 @@ function nativeWindowId(win) {
 }
 
 class Player {
-  constructor(mainWin) {
+  constructor(mainWin, { mode = 'embedded' } = {}) {
     this.mainWin = mainWin;
+    this.mode = mode; // 'embedded' | 'window'
+    this.expectPause = null; // what we last told mpv (to tell our changes from the person's)
+    this.ourSeeks = 0;
+    this.userSeek = false;
     this.videoWin = null;
     this.mpv = null;
     this.overlay = null;
@@ -33,6 +41,9 @@ class Player {
 
   async open(filePath) {
     if (this.mpv) await this.close();
+    this.expectPause = null;
+    this.ourSeeks = 0;
+    this.userSeek = false;
     const mpv = new Mpv();
     this.mpv = mpv;
     mpv.on('property', (name, value) => this.onProperty(name, value));
@@ -40,20 +51,33 @@ class Player {
       if (this.mpv === mpv) this.close();
     });
     const extraArgs = process.env.CIRCLEWATCH_MPV_ARGS ? process.env.CIRCLEWATCH_MPV_ARGS.split(' ') : [];
-    this.openVideoWindow();
-    await mpv.start({ wid: nativeWindowId(this.videoWin), extraArgs });
+    if (this.mode === 'window') {
+      const b = this.mainWin.getBounds();
+      mpv.on('event', (name) => this.onEvent(name));
+      await mpv.start({ ownWindow: { title: 'CircleWatch', geometry: `${b.width}x${b.height}+${b.x}+${b.y}` }, extraArgs });
+    } else {
+      this.openVideoWindow();
+      await mpv.start({ wid: nativeWindowId(this.videoWin), extraArgs });
+    }
     for (const prop of ['time-pos', 'pause', 'speed', 'duration', 'eof-reached', 'volume', 'mute', 'paused-for-cache', 'demuxer-cache-duration']) {
       await mpv.observe(prop);
     }
     await mpv.command('loadfile', filePath);
-    this.openOverlay();
+    if (this.mode !== 'window') this.openOverlay();
     this.pushTimer = setInterval(() => this.pushState(), STATE_PUSH_MS);
   }
 
   onProperty(name, value) {
     const s = this.state;
     if (name === 'time-pos' && typeof value === 'number') s.position = value;
-    else if (name === 'pause') s.paused = !!value;
+    else if (name === 'pause') {
+      s.paused = !!value;
+      // Separate window: the person pressed pause/play in mpv's own controls.
+      if (this.mode === 'window' && this.expectPause !== null && s.paused !== this.expectPause) {
+        this.expectPause = s.paused;
+        this.toMain({ type: 'toggle' });
+      }
+    }
     else if (name === 'speed' && typeof value === 'number') s.speed = value;
     else if (name === 'duration' && typeof value === 'number') s.duration = value;
     else if (name === 'eof-reached') s.eof = !!value;
@@ -61,6 +85,24 @@ class Player {
     else if (name === 'mute') s.muted = !!value;
     else if (name === 'paused-for-cache') s.buffering = !!value;
     else if (name === 'demuxer-cache-duration') s.cached = typeof value === 'number' ? value : 0;
+  }
+
+  /** Separate window: a jump made in mpv's own controls is shared with the room. */
+  onEvent(name) {
+    if (name === 'seek') {
+      if (this.ourSeeks > 0) this.ourSeeks--;
+      else this.userSeek = true;
+    } else if (name === 'playback-restart' && this.userSeek) {
+      this.userSeek = false;
+      this.mpv
+        .get('time-pos')
+        .then((pos) => typeof pos === 'number' && this.toMain({ type: 'seek', position: pos }))
+        .catch(() => {});
+    }
+  }
+
+  toMain(action) {
+    if (!this.mainWin.isDestroyed()) this.mainWin.webContents.send('player-action', action);
   }
 
   pushState() {
@@ -88,10 +130,12 @@ class Player {
     try {
       if (typeof seekTo === 'number' && isFinite(seekTo)) {
         const target = this.state.duration ? Math.min(seekTo, this.state.duration - 0.1) : seekTo;
+        this.ourSeeks++;
         await mpv.command('seek', Math.max(0, target), 'absolute+exact');
         this.state.position = Math.max(0, target);
       }
       if (typeof speed === 'number' && Math.abs(speed - this.state.speed) > 0.001) await mpv.set('speed', speed);
+      if (typeof pause === 'boolean') this.expectPause = pause;
       if (typeof pause === 'boolean' && pause !== this.state.paused) await mpv.set('pause', pause);
     } catch {
       // mpv may still be loading the file; the next tick retries.
@@ -136,6 +180,11 @@ class Player {
         this.close();
       }
     });
+  }
+
+  /** Switch between the two ways of showing the movie (takes effect by reopening the player). */
+  setMode(mode) {
+    this.mode = mode === 'window' ? 'window' : 'embedded';
   }
 
   toggleFullScreen(force) {

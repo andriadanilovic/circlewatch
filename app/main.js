@@ -7,6 +7,30 @@ const { Transcoder } = require('./transcoder');
 const { VIDEO_EXTENSIONS, isValidMovie } = require('./videos');
 const { Player } = require('./player');
 
+const fsSync = require('node:fs');
+
+// Small saved settings (e.g. which way to show the movie).
+function settingsPath() {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+function loadSettings() {
+  try {
+    return JSON.parse(fsSync.readFileSync(settingsPath(), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+function saveSettings(patch) {
+  const next = { ...loadSettings(), ...patch };
+  try {
+    fsSync.writeFileSync(settingsPath(), JSON.stringify(next, null, 2));
+  } catch {}
+  return next;
+}
+
+// Diagnostics only: CIRCLEWATCH_DCOMP=off turns off Chromium's DirectComposition on Windows.
+if (process.platform === 'win32' && process.env.CIRCLEWATCH_DCOMP === 'off') app.commandLine.appendSwitch('disable-direct-composition');
+
 const reader = new MovieReader();
 let store = null; // friend's copy of the movie; created once the app is ready (needs the Videos folder)
 let streamServer = null;
@@ -46,7 +70,7 @@ function createWindow() {
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWin = win;
-  player = new Player(win);
+  player = new Player(win, { mode: process.env.CIRCLEWATCH_PLAYER || loadSettings().playerMode || 'embedded' });
   win.on('closed', () => {
     player.close();
     mainWin = null;
@@ -69,6 +93,13 @@ ipcMain.handle('player-open', async (_e, filePath) => {
   await player.open(filePath);
 });
 ipcMain.handle('player-close', () => player.close());
+// "Picture black?": switch to mpv's own window (saved for next time) and reopen the movie.
+ipcMain.handle('player-mode', async (_e, mode) => {
+  saveSettings({ playerMode: mode === 'window' ? 'window' : 'embedded' });
+  player.setMode(mode);
+  return player.mode;
+});
+ipcMain.handle('player-mode-get', () => player.mode);
 ipcMain.handle('player-read', () => player.readState());
 ipcMain.handle('player-apply', (_e, cmd) => player.apply(cmd || {}));
 ipcMain.handle('player-local', (_e, action, value) => player.local(action, value));
@@ -198,6 +229,15 @@ ipcMain.handle('describe-file', async (_event, filePath) => {
 });
 
 app.whenReady().then(() => {
+  // Diagnostics only: CIRCLEWATCH_TEST_PLAY=<file> opens the player on that file straight away.
+  if (process.env.CIRCLEWATCH_TEST_PLAY) {
+    setTimeout(async () => {
+      const file = process.env.CIRCLEWATCH_TEST_PLAY;
+      pickedPaths.add(file);
+      await player.open(file);
+      setTimeout(() => player.apply({ pause: false }), 1500);
+    }, 1500);
+  }
   store = new PieceStore(process.env.CIRCLEWATCH_VIDEOS || path.join(app.getPath('videos'), 'CircleWatch'));
   createWindow();
   app.on('activate', () => {

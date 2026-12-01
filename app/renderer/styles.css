@@ -193,3 +193,6 @@ p { margin: 0; }
 .mode:has(input:checked) { border-color: var(--primary-border); background: #141832; }
 .mode:has(input:focus-visible) { outline: 2px solid var(--blue); outline-offset: 2px; }
 .mode:has(input:disabled) { opacity: 0.45; cursor: default; }
+
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--faint); min-height: 44px; cursor: pointer; }
+.check input { width: 16px; height: 16px; accent-color: var(--blue); }

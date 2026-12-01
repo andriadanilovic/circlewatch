@@ -1,0 +1,40 @@
+name: Windows video check
+
+# Plays a test video in CircleWatch on a real Windows machine and uploads screenshots,
+# to check the movie's picture shows (not only the sound).
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Download mpv and ffmpeg
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $release = gh api "repos/shinchiro/mpv-winbuild-cmake/releases/latest" | ConvertFrom-Json
+          $asset = $release.assets | Where-Object { $_.name -match '^mpv-x86_64-\d{8}-git-[0-9a-f]+\.7z$' } | Select-Object -First 1
+          Invoke-WebRequest $asset.browser_download_url -OutFile mpv.7z
+          7z x mpv.7z -ovendor/mpv -y | Out-Null
+          gh release download latest --repo BtbN/FFmpeg-Builds --pattern 'ffmpeg-master-latest-win64-gpl.zip' --output ffmpeg.zip
+          7z x ffmpeg.zip -offmpeg-tmp -y | Out-Null
+          New-Item -ItemType Directory -Force vendor/ffmpeg | Out-Null
+          Copy-Item ffmpeg-tmp/*/bin/ffmpeg.exe vendor/ffmpeg/
+      - name: Play and take screenshots
+        shell: pwsh
+        run: ./test/windows-video-check.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-video-check
+          path: |
+            out/*.png
+            out/*.log

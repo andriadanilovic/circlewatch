@@ -51,6 +51,8 @@ contextBridge.exposeInMainWorld('circlewatch', {
 contextBridge.exposeInMainWorld('cwPlayer', {
   open: (filePath) => ipcRenderer.invoke('player-open', filePath),
   close: () => ipcRenderer.invoke('player-close'),
+  setMode: (mode) => ipcRenderer.invoke('player-mode', mode),
+  getMode: () => ipcRenderer.invoke('player-mode-get'),
   read: () => ipcRenderer.invoke('player-read'),
   apply: (cmd) => ipcRenderer.invoke('player-apply', cmd),
   local: (action, value) => ipcRenderer.invoke('player-local', action, value),

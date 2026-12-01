@@ -179,6 +179,7 @@ const act = (action) => window.cwOverlay.action(action);
 
 $('toggle').addEventListener('click', () => act({ type: 'toggle' }));
 $('leave').addEventListener('click', () => act({ type: 'leave' }));
+$('no-picture').addEventListener('click', () => act({ type: 'player-window' }));
 $('fullscreen').addEventListener('click', () => act({ type: 'fullscreen' }));
 $('subs').addEventListener('click', async () => {
   const text = await window.cwOverlay.local('subtitles');
