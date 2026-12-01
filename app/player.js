@@ -7,7 +7,8 @@
 // movie in its own normal window with its own controls, and the main window stays open for chat.
 // Pauses and jumps made in mpv's window are passed to the room, so they still apply to everyone.
 
-const { BaseWindow, BrowserWindow } = require('electron');
+const { app, BaseWindow, BrowserWindow } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const { Mpv } = require('./mpv');
 
@@ -35,6 +36,10 @@ class Player {
     this.follow = () => this.placeOverlay();
   }
 
+  static logPath() {
+    return path.join(app.getPath('userData'), 'logs', 'player-log.txt');
+  }
+
   get isOpen() {
     return !!this.mpv;
   }
@@ -51,13 +56,19 @@ class Player {
       if (this.mpv === mpv) this.close();
     });
     const extraArgs = process.env.CIRCLEWATCH_MPV_ARGS ? process.env.CIRCLEWATCH_MPV_ARGS.split(' ') : [];
+    // Keep mpv's log of the latest play (shows the graphics card and any errors).
+    const logFile = Player.logPath();
+    try {
+      fs.mkdirSync(path.dirname(logFile), { recursive: true });
+      fs.rmSync(logFile, { force: true });
+    } catch {}
     if (this.mode === 'window') {
       const b = this.mainWin.getBounds();
       mpv.on('event', (name) => this.onEvent(name));
-      await mpv.start({ ownWindow: { title: 'CircleWatch', geometry: `${b.width}x${b.height}+${b.x}+${b.y}` }, extraArgs });
+      await mpv.start({ ownWindow: { title: 'CircleWatch', geometry: `${b.width}x${b.height}+${b.x}+${b.y}` }, logFile, extraArgs });
     } else {
       this.openVideoWindow();
-      await mpv.start({ wid: nativeWindowId(this.videoWin), extraArgs });
+      await mpv.start({ wid: nativeWindowId(this.videoWin), logFile, extraArgs });
     }
     for (const prop of ['time-pos', 'pause', 'speed', 'duration', 'eof-reached', 'volume', 'mute', 'paused-for-cache', 'demuxer-cache-duration']) {
       await mpv.observe(prop);

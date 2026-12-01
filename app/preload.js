@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld('cwPlayer', {
   close: () => ipcRenderer.invoke('player-close'),
   setMode: (mode) => ipcRenderer.invoke('player-mode', mode),
   getMode: () => ipcRenderer.invoke('player-mode-get'),
+  showLog: () => ipcRenderer.invoke('player-log'),
   read: () => ipcRenderer.invoke('player-read'),
   apply: (cmd) => ipcRenderer.invoke('player-apply', cmd),
   local: (action, value) => ipcRenderer.invoke('player-local', action, value),

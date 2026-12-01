@@ -47,7 +47,7 @@ class Mpv extends EventEmitter {
    * @param {{title:string, geometry:string}} [opts.ownWindow]  instead: mpv's own normal window,
    *        with mpv's own controls (the "separate player window" mode)
    */
-  async start({ wid, ownWindow, extraArgs = [] } = {}) {
+  async start({ wid, ownWindow, logFile, extraArgs = [] } = {}) {
     const socketPath = ipcPath();
     const inputArgs = ownWindow
       ? [`--title=${ownWindow.title}`, `--geometry=${ownWindow.geometry}`, '--osd-level=1']
@@ -68,7 +68,7 @@ class Mpv extends EventEmitter {
       `--input-ipc-server=${socketPath}`,
       ...inputArgs,
       '--no-terminal',
-      ...(process.env.CIRCLEWATCH_MPV_LOG ? [`--log-file=${process.env.CIRCLEWATCH_MPV_LOG}`] : []),
+      ...((process.env.CIRCLEWATCH_MPV_LOG || logFile) ? [`--log-file=${process.env.CIRCLEWATCH_MPV_LOG || logFile}`] : []),
       // Quality: hardware decoding where safe, precise seeks, pitch-correct speed changes.
       '--hwdec=auto-safe',
       '--hr-seek=yes',

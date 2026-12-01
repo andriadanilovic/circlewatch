@@ -100,6 +100,10 @@ ipcMain.handle('player-mode', async (_e, mode) => {
   return player.mode;
 });
 ipcMain.handle('player-mode-get', () => player.mode);
+ipcMain.handle('player-log', () => {
+  const { Player: P } = require('./player');
+  shell.showItemInFolder(P.logPath());
+});
 ipcMain.handle('player-read', () => player.readState());
 ipcMain.handle('player-apply', (_e, cmd) => player.apply(cmd || {}));
 ipcMain.handle('player-local', (_e, action, value) => player.local(action, value));

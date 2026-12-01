@@ -872,3 +872,5 @@ async function switchPlayerMode(mode) {
 }
 $('separate-player').addEventListener('change', (e) => switchPlayerMode(e.target.checked ? 'window' : 'embedded'));
 window.cwPlayer.getMode().then((mode) => ($('separate-player').checked = mode === 'window'));
+
+$('show-log').addEventListener('click', () => window.cwPlayer.showLog());
