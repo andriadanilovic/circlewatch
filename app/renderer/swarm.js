@@ -161,7 +161,8 @@
     newPeer(id) {
       // iceServers from the room server may include a relay (TURN) for networks that block
       // direct connections; it's only used when a direct connection isn't possible.
-      const pc = new RTCPeerConnection({ iceServers: this.iceServers || ICE_SERVERS });
+      // relayOnly: always go through the relay (for testing the relay: add ?relay=only to the phone link).
+      const pc = new RTCPeerConnection({ iceServers: this.iceServers || ICE_SERVERS, iceTransportPolicy: this.relayOnly ? 'relay' : 'all' });
       const peer = {
         id,
         pc,

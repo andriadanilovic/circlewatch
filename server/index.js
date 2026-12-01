@@ -116,7 +116,20 @@ const STUN = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:
 let iceServers = STUN;
 let iceFetchedAt = 0;
 
+// Any other relay provider with fixed credentials (e.g. Metered's free Open Relay):
+// TURN_URLS (comma-separated turn:/turns: addresses), TURN_USERNAME, TURN_CREDENTIAL.
+function staticTurn() {
+  const urls = String(process.env.TURN_URLS || '').split(',').map((u) => u.trim()).filter(Boolean);
+  if (!urls.length || !process.env.TURN_USERNAME || !process.env.TURN_CREDENTIAL) return null;
+  return { urls, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL };
+}
+if (staticTurn()) {
+  iceServers = [...STUN, staticTurn()];
+  iceFetchedAt = Date.now();
+}
+
 async function refreshIceServers() {
+  if (staticTurn()) return;
   const keyId = process.env.CF_TURN_KEY_ID;
   const token = process.env.CF_TURN_API_TOKEN;
   if (!keyId || !token) return;
@@ -360,7 +373,11 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/health') {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
-    const relay = iceFetchedAt ? 'on' : process.env.CF_TURN_KEY_ID ? 'configured, but getting credentials failed (check the key and token)' : 'off';
+    const relay = iceFetchedAt
+      ? `on (${staticTurn() ? 'TURN_URLS' : 'Cloudflare'})`
+      : process.env.CF_TURN_KEY_ID
+        ? 'configured, but getting credentials failed (check the key and token)'
+        : 'off';
     return res.end(`CircleWatch room server is running.\nRelay for blocked networks: ${relay}\n`);
   }
   // /join/K7F-29Q opens the phone app with the code filled in.

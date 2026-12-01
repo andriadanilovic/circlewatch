@@ -10,6 +10,8 @@
   const $$ = (sel) => [...document.querySelectorAll(sel)];
   const { correction, expectedPosition, isRunning, formatTime, ClockSync } = window.CWSync;
   const PIECE = 1024 * 1024;
+  // ?relay=only: always use the relay (to check it works, e.g. on Wi-Fi).
+  const RELAY_ONLY = new URLSearchParams(location.search).get('relay') === 'only';
   const RING = 2 * Math.PI * 29;
   const PLAYABLE = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
   const VIDEO_EXT = ['mkv', 'mp4', 'm4v', 'mov', 'avi', 'webm', 'ts', 'm2ts', 'mts', 'wmv', 'mpg', 'mpeg'];
@@ -181,7 +183,7 @@
         }
         state.drifts = {};
         keepAwake(); // from here on: a sleeping phone stops sharing and receiving
-        history.replaceState(null, '', `/join/${msg.room.code}`);
+        history.replaceState(null, '', `/join/${msg.room.code}${location.search}`);
         show('lobby');
         startSharing().catch((err) => {
           state.copy = { error: err.message || String(err) };
@@ -356,6 +358,7 @@
       state.groupId = 'o';
       state.transfer = new window.CWSwarm.Swarm({
         iceServers: state.iceServers,
+        relayOnly: RELAY_ONLY,
         onLinkChange: renderThrottled,
         me: state.me,
         hostId: room.hostId,
@@ -384,6 +387,7 @@
     state.groupId = groupId;
     const swarm = new window.CWSwarm.Swarm({
         iceServers: state.iceServers,
+        relayOnly: RELAY_ONLY,
         onLinkChange: renderThrottled,
       me: state.me,
       hostId: room.hostId,
