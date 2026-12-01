@@ -1,7 +1,7 @@
 {
   "name": "circlewatch",
   "productName": "CircleWatch",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Watch movies together, each on your own PC, in full quality.",
   "main": "app/main.js",
   "private": true,

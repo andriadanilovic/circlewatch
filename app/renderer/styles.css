@@ -150,8 +150,9 @@ p { margin: 0; }
 .member-status { font-size: 13px; color: var(--muted); margin-top: -4px; }
 .member-status.ready { color: var(--green); }
 
+/* In the page flow (not pinned to the bottom), so it never covers the links above it. */
 .code-chip {
-  position: absolute; bottom: 24px;
+  margin-top: -16px;
   display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px;
   background: transparent; border: 1px solid var(--border); border-radius: 10px;
   color: var(--muted); font-size: 14px;
@@ -259,3 +260,16 @@ body.watching .topbar { display: none; }
 }
 .live-chat .msg b { margin-right: 6px; }
 @keyframes fadeout { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Short or narrow windows: tighter spacing so the lobby (up to the invite code) fits; if it
+   still doesn't, the screen scrolls instead of hiding things. */
+.screen { overflow-y: auto; justify-content: safe center; }
+@media (max-height: 820px) {
+  .screen { gap: 24px; padding-bottom: 24px; }
+  h1 { font-size: 40px; }
+  .lobby-actions { gap: 10px; }
+  .code-chip { margin-top: -8px; }
+}
+@media (max-width: 1100px) {
+  .name-field > span { display: none; }
+}
