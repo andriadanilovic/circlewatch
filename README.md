@@ -19,12 +19,29 @@ Watch movies together, each on your own PC, in full quality. One person hosts a 
   host. They watch the 1080p version (the host's PC makes one automatically when a phone joins an
   Original room), or the original file when the phone can play it (MP4/MOV/WebM). Phones only
   download, never share on. iPhones need iOS 17.1+.
+- [x] **Stream = live screen share** (like Discord's Go Live): the host plays the movie in their
+  own player; CircleWatch shares that window and the PC's sound with everyone (PCs and phones) in
+  **Original** quality or **1080p**. Nobody copies the file. **Download first** is still there.
+  (The older file-streaming modes still work for rooms that phones host.)
+- [x] The host can start a movie alone; friends who join later come straight in.
+- [x] In-app updates: the **Check for updates** button at the top downloads a new release and
+  restarts into it (installed app only).
 
 ## Install
 
 Download `CircleWatch-Setup-x.y.z.exe` from the [Releases page](https://github.com/andriadanilovic/circlewatch/releases).
 Windows will warn that the app is from an unknown publisher (it isn't code-signed): click
 **More info → Run anyway**.
+
+## Releasing an update
+
+1. Raise `version` in `package.json` (e.g. `0.4.1`) and commit.
+2. Push a matching tag: `git tag v0.4.1 && git push origin main v0.4.1`.
+3. GitHub builds the installer and attaches it, `latest.yml` and the `.blockmap` to the release.
+4. Installed apps (0.4.0 and newer) see it within a couple of hours, or straight away with
+   **Check for updates**: one click downloads it, **Restart to update** installs it.
+
+Server or phone-app changes only need a push to `main` (Render redeploys the room server).
 
 ## Room server
 
@@ -68,8 +85,8 @@ Esc: leave full screen · M: mute · ↑ ↓: volume · C: subtitles
 
 ## Phones
 
-Open `https://<room server>/join/ROOM-CODE` (the PC app's invite includes this link). Nothing to
-install; it can also be added to the home screen.
+Open `https://<room server>/join/ROOM-CODE`, or open the room server's address and type the room
+code. Nothing to install; it can also be added to the home screen.
 
 ## Layout
 

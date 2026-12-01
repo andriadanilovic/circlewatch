@@ -13,6 +13,7 @@ const path = require('node:path');
 const { Mpv } = require('./mpv');
 
 const STATE_PUSH_MS = 250;
+const PLAYER_TITLE = 'CircleWatch Player'; // mpv's own window (separate-window mode), found by name for screen sharing
 
 function nativeWindowId(win) {
   const handle = win.getNativeWindowHandle();
@@ -65,7 +66,7 @@ class Player {
     if (this.mode === 'window') {
       const b = this.mainWin.getBounds();
       mpv.on('event', (name) => this.onEvent(name));
-      await mpv.start({ ownWindow: { title: 'CircleWatch', geometry: `${b.width}x${b.height}+${b.x}+${b.y}` }, logFile, extraArgs });
+      await mpv.start({ ownWindow: { title: PLAYER_TITLE, geometry: `${b.width}x${b.height}+${b.x}+${b.y}` }, logFile, extraArgs });
     } else {
       this.openVideoWindow();
       await mpv.start({ wid: nativeWindowId(this.videoWin), logFile, extraArgs });
@@ -193,6 +194,15 @@ class Player {
     });
   }
 
+  /** Which window shows the movie, for screen sharing: the video window, or mpv's own by title. */
+  captureTarget() {
+    if (!this.mpv) return null;
+    if (this.videoWin && !this.videoWin.isDestroyed()) {
+      return { hwnd: process.platform === 'win32' ? nativeWindowId(this.videoWin) : null, bounds: this.videoWin.getBounds() };
+    }
+    return { title: PLAYER_TITLE, bounds: this.mainWin.isDestroyed() ? null : this.mainWin.getBounds() };
+  }
+
   /** Switch between the two ways of showing the movie (takes effect by reopening the player). */
   setMode(mode) {
     this.mode = mode === 'window' ? 'window' : 'embedded';
@@ -200,6 +210,8 @@ class Player {
 
   toggleFullScreen(force) {
     const video = this.videoWin;
+    // Separate window: mpv's own full screen.
+    if (!video && this.mpv) return this.mpv.set('fullscreen', typeof force === 'boolean' ? force : true).catch(() => {});
     if (!video) return;
     video.setFullScreen(typeof force === 'boolean' ? force : !video.isFullScreen());
   }

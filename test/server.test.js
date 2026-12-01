@@ -144,6 +144,30 @@ async function waitForServer(tries = 50) {
 
     // Code guessing: after 10 wrong codes in total (1 above + 9 here) the address must wait,
     // even if the next guess would be right.
+    // Screen sharing: 1080p needs no movie length; older apps are asked to update; the host can
+    // start alone; signals reach the friend.
+    const sharer = await client();
+    sharer.send2({ t: 'create', name: 'Sharer', movie: { name: 'b.mkv', size: 10, mode: 'screen', quality: '1080p' } });
+    const shareRoom = (await sharer.next((m) => m.t === 'joined')).room;
+    assert.equal(shareRoom.movie.mode, 'screen');
+    assert.equal(shareRoom.movie.quality, '1080p');
+    assert.equal(shareRoom.hd, null);
+    sharer.send2({ t: 'control', action: 'start' });
+    assert.equal((await sharer.next((m) => m.t === 'playback')).playback.action, 'start');
+    const oldApp = await client();
+    oldApp.send2({ t: 'join', code: shareRoom.code, name: 'Old' });
+    assert.match((await oldApp.next((m) => m.t === 'error')).msg, /Update CircleWatch/);
+    const viewer = await client();
+    viewer.send2({ t: 'join', code: shareRoom.code, name: 'Viewer', caps: ['screen'] });
+    const viewerJoined = await viewer.next((m) => m.t === 'joined');
+    assert.ok(viewerJoined.room.playback, 'a viewer joining late sees the movie is on');
+    sharer.send2({ t: 'signal', to: viewerJoined.you, s: 's', data: { sid: 'x', sdp: { type: 'offer', sdp: 'v=0' } } });
+    const sig = await viewer.next((m) => m.t === 'signal');
+    assert.equal(sig.s, 's');
+    assert.equal(sig.data.sid, 'x');
+    assert.equal((await fetch(`http://localhost:${PORT}/shared/screenshare.js`)).status, 200);
+    console.log('ok  screen-share rooms: alone start, old apps asked to update, signals relayed');
+
     const guesser = await client();
     for (let i = 0; i < 9; i++) {
       guesser.send2({ t: 'join', code: `ZZZ-ZZ${i + 2}`, name: 'G' });
@@ -166,7 +190,8 @@ async function waitForServer(tries = 50) {
     assert.equal((await fetch(`http://localhost:${PORT}/../package.json`)).status, 404);
     console.log('ok  status page responds');
 
-    for (const c of [friendAgain, bad, sneaky, pest, guesser, late, late2, stranger]) c.close();
+
+    for (const c of [friendAgain, bad, sneaky, pest, guesser, late, late2, stranger, sharer, oldApp, viewer]) c.close();
     console.log('\nAll server tests passed.');
   } finally {
     server.kill();

@@ -45,12 +45,22 @@ contextBridge.exposeInMainWorld('circlewatch', {
   hlsFinal: (n) => ipcRenderer.invoke('hls-final', n),
   onStreamNeed: (fn) => ipcRenderer.on('stream-need', (_e, piece) => fn(piece)),
   showInFolder: (filePath) => ipcRenderer.invoke('show-in-folder', filePath),
+
+  // Updates from GitHub releases: check, download, restart into the new version.
+  updates: {
+    status: () => ipcRenderer.invoke('update-status'),
+    check: () => ipcRenderer.invoke('update-check'),
+    download: () => ipcRenderer.invoke('update-download'),
+    install: () => ipcRenderer.invoke('update-install'),
+    onStatus: (fn) => ipcRenderer.on('update-status', (_e, status) => fn(status)),
+  },
 });
 
 // Playback: the main screen keeps the movie in sync with the room.
 contextBridge.exposeInMainWorld('cwPlayer', {
   open: (filePath) => ipcRenderer.invoke('player-open', filePath),
   close: () => ipcRenderer.invoke('player-close'),
+  fullScreen: () => ipcRenderer.invoke('player-fullscreen'),
   setMode: (mode) => ipcRenderer.invoke('player-mode', mode),
   getMode: () => ipcRenderer.invoke('player-mode-get'),
   showLog: () => ipcRenderer.invoke('player-log'),

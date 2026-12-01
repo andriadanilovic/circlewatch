@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, screen, session, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { MovieReader, PieceStore, SegmentStore, PIECE_SIZE } = require('./fileio');
@@ -66,6 +66,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // The main window is hidden while the movie plays, but it keeps syncing and screen sharing.
+      backgroundThrottling: false,
     },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -93,6 +95,7 @@ ipcMain.handle('player-open', async (_e, filePath) => {
   await player.open(filePath);
 });
 ipcMain.handle('player-close', () => player.close());
+ipcMain.handle('player-fullscreen', () => player.toggleFullScreen(true));
 // "Picture black?": switch to mpv's own window (saved for next time) and reopen the movie.
 ipcMain.handle('player-mode', async (_e, mode) => {
   saveSettings({ playerMode: mode === 'window' ? 'window' : 'embedded' });
@@ -212,7 +215,89 @@ ipcMain.handle('show-in-folder', (_e, filePath) => {
 
 ipcMain.handle('config', () => ({ serverUrl: SERVER_URL, pieceSize: PIECE_SIZE }));
 
+// ---- Screen sharing ----
+// The main screen asks for the screen (getDisplayMedia); we answer with the movie player's
+// window and the PC's sound, without asking the person to pick anything.
+async function playerCaptureSource() {
+  const sources = await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 0, height: 0 } });
+  const target = player && player.captureTarget();
+  if (target && target.hwnd) {
+    const found = sources.find((s) => s.id.startsWith(`window:${target.hwnd}:`));
+    return found || { id: `window:${target.hwnd}:0`, name: 'CircleWatch' };
+  }
+  if (target && target.title) {
+    const found = sources.find((s) => s.id.startsWith('window:') && s.name === target.title);
+    if (found) return found;
+  }
+  // Not found: share the whole screen the player is on.
+  const bounds = (target && target.bounds) || (mainWin && mainWin.getBounds());
+  const display = bounds ? screen.getDisplayMatching(bounds) : screen.getPrimaryDisplay();
+  return sources.find((s) => s.display_id === String(display.id)) || sources.find((s) => s.id.startsWith('screen:'));
+}
+
+function setupScreenShare() {
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    try {
+      if (!mainWin || request.frame !== mainWin.webContents.mainFrame) return callback({});
+      const source = await playerCaptureSource();
+      if (!source) return callback({});
+      // 'loopback' = everything the PC plays (Windows only), like Discord's screen share sound.
+      callback(process.platform === 'win32' ? { video: source, audio: 'loopback' } : { video: source });
+    } catch (err) {
+      console.error('screen share:', err);
+      callback({});
+    }
+  });
+}
+
+// ---- Updates ----
+// Installed app: new versions come from the GitHub releases (see README, "Releasing an update").
+// The person presses the update button; it downloads only what changed and restarts.
+let autoUpdater = null;
+let updateStatus = { state: app.isPackaged ? 'idle' : 'dev', version: app.getVersion() };
+function setUpdateStatus(patch) {
+  updateStatus = { ...updateStatus, ...patch };
+  toMain('update-status', updateStatus);
+}
+function setupUpdates() {
+  if (!app.isPackaged) return;
+  try {
+    ({ autoUpdater } = require('electron-updater'));
+  } catch (err) {
+    console.error('updates unavailable:', err.message);
+    return setUpdateStatus({ state: 'unavailable' });
+  }
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('checking-for-update', () => setUpdateStatus({ state: 'checking' }));
+  autoUpdater.on('update-available', (info) => setUpdateStatus({ state: 'available', next: info.version }));
+  autoUpdater.on('update-not-available', () => setUpdateStatus({ state: 'latest' }));
+  autoUpdater.on('download-progress', (p) => setUpdateStatus({ state: 'downloading', percent: Math.floor(p.percent || 0) }));
+  autoUpdater.on('update-downloaded', (info) => setUpdateStatus({ state: 'ready', next: info.version }));
+  autoUpdater.on('error', (err) => setUpdateStatus({ state: 'error', message: String((err && err.message) || err).split('\n')[0] }));
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  setTimeout(check, 5000);
+  setInterval(() => ['idle', 'latest', 'error'].includes(updateStatus.state) && check(), 2 * 3600 * 1000);
+}
+ipcMain.handle('update-status', () => updateStatus);
+ipcMain.handle('update-check', async () => {
+  if (!autoUpdater) return updateStatus;
+  await autoUpdater.checkForUpdates().catch(() => {});
+  return updateStatus;
+});
+ipcMain.handle('update-download', () => {
+  if (autoUpdater && updateStatus.state === 'available') autoUpdater.downloadUpdate().catch(() => {});
+});
+ipcMain.handle('update-install', () => {
+  if (!autoUpdater || updateStatus.state !== 'ready') return;
+  if (player) player.close();
+  // Silent install, then start the new version.
+  setImmediate(() => autoUpdater.quitAndInstall(true, true));
+});
+
 ipcMain.handle('pick-movie', async (event) => {
+  // For automated tests: CIRCLEWATCH_TEST_PICK=<file> stands in for the file dialog.
+  if (process.env.CIRCLEWATCH_TEST_PICK) return describeFile(process.env.CIRCLEWATCH_TEST_PICK);
   const win = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showOpenDialog(win, {
     title: 'Choose a movie',
@@ -243,7 +328,9 @@ app.whenReady().then(() => {
     }, 1500);
   }
   store = new PieceStore(process.env.CIRCLEWATCH_VIDEOS || path.join(app.getPath('videos'), 'CircleWatch'));
+  setupScreenShare();
   createWindow();
+  setupUpdates();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

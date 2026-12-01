@@ -197,11 +197,12 @@ function handle(ws, msg) {
       const movie = {
         name: String(m.name || '').slice(0, 200),
         size: Number(m.size),
-        // How friends get it: copy everything first, or stream while it arrives.
-        mode: m.mode === 'stream' ? 'stream' : 'download',
+        // How friends get it: copy everything first, stream the file while it arrives, or
+        // 'screen': the host's PC shares the playing movie live, like a screen share.
+        mode: m.mode === 'stream' ? 'stream' : m.mode === 'screen' ? 'screen' : 'download',
         quality: m.quality === '1080p' ? '1080p' : 'original',
       };
-      if (movie.quality === '1080p') {
+      if (movie.quality === '1080p' && movie.mode !== 'screen') {
         // Friends need the length to know how many 4-second chunks there will be.
         const duration = Number(m.duration);
         if (!(duration > 0 && duration < 24 * 3600)) return send(ws, { t: 'error', msg: "Couldn't read the movie's length." });
@@ -212,7 +213,7 @@ function handle(ws, msg) {
       if (!isValidMovie(movie)) return send(ws, { t: 'error', msg: 'Only video files can be shared.' });
       if (ws.room) leave(ws);
       const room = { code: makeCode(), movie, members: new Map(), banned: new Set(), playback: null, chat: [], hd: null };
-      if (movie.quality === '1080p') room.hd = { duration: movie.duration, segmentSeconds: 4 };
+      if (movie.quality === '1080p' && movie.mode === 'stream') room.hd ={ duration: movie.duration, segmentSeconds: 4 };
       const me = addMember(room, ws, msg.name, 100, msg.device);
       me.ready = true;
       room.hostId = me.id;
@@ -232,6 +233,10 @@ function handle(ws, msg) {
       }
       if (room.banned.has(ws.ip)) return send(ws, { t: 'error', msg: 'The host removed you from this room.' });
       if (room.members.size >= MAX_MEMBERS) return send(ws, { t: 'error', msg: 'That room is full.' });
+      // Apps from before screen sharing would try to copy the file instead: ask them to update.
+      if (room.movie.mode === 'screen' && !(Array.isArray(msg.caps) && msg.caps.includes('screen'))) {
+        return send(ws, { t: 'error', msg: 'This room shares the screen live. Update CircleWatch to the newest version to join.' });
+      }
       if (ws.room) leave(ws);
       const me = addMember(room, ws, msg.name, 0, msg.device);
       send(ws, joinedMessage(room, me));
@@ -360,6 +365,7 @@ const FILES = {
   '/sw.js': ['web/sw.js', 'text/javascript'],
   '/shared/sync.js': ['app/renderer/sync.js', 'text/javascript'],
   '/shared/swarm.js': ['app/renderer/swarm.js', 'text/javascript'],
+  '/shared/screenshare.js': ['app/renderer/screenshare.js', 'text/javascript'],
   '/vendor/hls.min.js': ['node_modules/hls.js/dist/hls.min.js', 'text/javascript'],
 };
 const SECURITY_HEADERS = {

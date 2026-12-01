@@ -12,10 +12,16 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
     </button>
     <div class="brand">CircleWatch</div>
-    <label class="name-field">
-      <span>Your name</span>
-      <input id="my-name" type="text" maxlength="24" placeholder="Your name" autocomplete="off">
-    </label>
+    <div class="top-right">
+      <button type="button" id="update-btn" class="update-btn" title="Check for a newer version">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+        <span id="update-label">Check for updates</span>
+      </button>
+      <label class="name-field">
+        <span>Your name</span>
+        <input id="my-name" type="text" maxlength="24" placeholder="Your name" autocomplete="off">
+      </label>
+    </div>
   </header>
 
   <!-- 1 · Start -->
@@ -69,19 +75,19 @@
     <fieldset id="mode-picker" class="modes">
       <legend class="muted small">How should friends get it?</legend>
       <label class="mode">
-        <input type="radio" name="mode" value="stream-original" checked>
+        <input type="radio" name="mode" value="screen-original" checked>
         <span class="mode-title">Stream · Original</span>
-        <span class="muted small">Full quality. Start watching in a minute while the rest loads.</span>
+        <span class="muted small">Shares your player live, like a screen share. Full quality. Needs a fast upload.</span>
       </label>
       <label class="mode">
-        <input type="radio" name="mode" value="stream-1080p">
+        <input type="radio" name="mode" value="screen-1080p">
         <span class="mode-title">Stream · 1080p</span>
-        <span class="muted small">Your PC converts it to 1080p. Best for slower internet.</span>
+        <span class="muted small">Shares your player live in 1080p. Best for slower internet.</span>
       </label>
       <label class="mode">
         <input type="radio" name="mode" value="download">
         <span class="mode-title">Download first</span>
-        <span class="muted small">Everyone copies the whole movie, then you start.</span>
+        <span class="muted small">Everyone copies the whole movie and plays it on their own PC, in sync.</span>
       </label>
     </fieldset>
     <div class="host-actions">
@@ -107,19 +113,51 @@
       </button>
       <p id="lobby-status" class="muted small"></p>
       <button type="button" id="show-file" class="link-btn" hidden>Show the movie file</button>
-      <label class="check"><input type="checkbox" id="separate-player"> Show the movie in a separate player window</label>
+      <label id="separate-player-row" class="check"><input type="checkbox" id="separate-player"> Show the movie in a separate player window</label>
       <button type="button" id="show-log" class="link-btn small-link">Picture problems? Show the player log</button>
     </div>
-    <button type="button" id="copy-code" class="code-chip">
+    <button type="button" id="copy-code" class="code-chip" title="Copy the room code">
       Invite code <strong id="room-code"></strong>
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
     </button>
+  </main>
+
+  <!-- 4 · Watching the host's screen share -->
+  <main id="screen-live" class="live" hidden>
+    <video id="live-video" autoplay playsinline></video>
+    <div id="live-wait" class="live-wait">
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="live-wait-text">Connecting to the host…</span>
+    </div>
+    <button type="button" id="live-unmute" class="live-unmute" hidden>Click to turn the sound on</button>
+    <div id="live-chat" class="live-chat" aria-live="polite"></div>
+    <div class="live-bar">
+      <button type="button" id="live-toggle" class="live-btn" aria-label="Pause for everyone">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect class="fill" x="6" y="4" width="4" height="16" rx="1"/><rect class="fill" x="14" y="4" width="4" height="16" rx="1"/></svg>
+      </button>
+      <span class="live-badge"><span class="dot" aria-hidden="true"></span>LIVE</span>
+      <span id="live-title" class="live-title"></span>
+      <form id="live-chat-form" class="live-chat-form">
+        <input id="live-chat-input" type="text" maxlength="500" placeholder="Say something…" autocomplete="off">
+      </form>
+      <label class="live-volume" title="Volume (only for you)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" class="fill"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+        <input id="live-volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
+      </label>
+      <button type="button" id="live-fullscreen" class="live-btn" aria-label="Full screen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+      <button type="button" id="live-leave" class="live-btn" aria-label="Back to the room">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
   </main>
 
   <div id="toast" class="toast" role="status" hidden></div>
 
   <script src="sync.js"></script>
   <script src="swarm.js"></script>
+  <script src="screenshare.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

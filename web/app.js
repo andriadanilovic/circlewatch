@@ -221,7 +221,9 @@
         }
         break;
       case 'signal':
-        if (state.transfer && msg.data && (msg.s || 'o') === state.groupId) state.transfer.onSignal(msg.from, msg.data).catch(() => {});
+        if (msg.s === 's') {
+          if (state.screen && msg.data) state.screen.onSignal(msg.from, msg.data).catch(() => {});
+        } else if (state.transfer && msg.data && (msg.s || 'o') === state.groupId) state.transfer.onSignal(msg.from, msg.data).catch(() => {});
         break;
       case 'resume-failed':
         state.reconnecting = false;
@@ -330,6 +332,8 @@
   }
 
   function stopSharing() {
+    if (state.screen) state.screen.close();
+    state.screen = null;
     if (state.transfer) state.transfer.close();
     state.transfer = null;
     state.store = null;
@@ -342,10 +346,29 @@
     return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
   }
 
+  const isScreen = () => !!state.room && state.room.movie.mode === 'screen';
+
   async function startSharing() {
     stopPlayer();
     stopSharing();
     const room = state.room;
+    if (isScreen()) {
+      // The host's PC shares its player live: just watch the picture.
+      state.copy = { pct: 100, ready: true };
+      state.screen = new window.CWScreen.ScreenViewer({
+        iceServers: state.iceServers,
+        hostId: room.hostId,
+        signal: signalFor('s'),
+        onStream: (stream) => {
+          if (state.watching) video.srcObject = stream;
+        },
+        onChange: renderThrottled,
+      });
+      state.screen.start();
+      send({ t: 'progress', pct: 100, ready: true });
+      render();
+      return;
+    }
     if (isHost()) {
       // Hosting from this phone: read pieces straight from the chosen file.
       const file = state.hostFile;
@@ -503,6 +526,10 @@
   }
 
   async function startPlayer() {
+    if (isScreen()) {
+      if (state.screen && state.screen.stream && video.srcObject !== state.screen.stream) video.srcObject = state.screen.stream;
+      return;
+    }
     if (isHost()) {
       if (!video.src) video.src = URL.createObjectURL(state.hostFile);
       return;
@@ -545,6 +572,7 @@
     hls = null;
     streamId = null;
     if (video.src && video.src.startsWith('blob:')) URL.revokeObjectURL(video.src);
+    video.srcObject = null;
     video.removeAttribute('src');
     video.load();
     releaseWakeLock();
@@ -554,6 +582,7 @@
   /** Enter the watching screen. Called from a tap, so the phone allows sound. */
   function watch() {
     show('watch');
+    $('screen-watch').classList.toggle('live', isScreen());
     setLandscape();
     startPlayer().then(() => tick());
     video.play().catch(() => {});
@@ -640,6 +669,17 @@
     const pb = state.room && state.room.playback;
     if (!state.watching || !pb) return;
     const now = serverNow();
+    if (isScreen()) {
+      // A live picture: nothing to keep in step, it already shows what the host's player shows.
+      startPlayer();
+      if (video.paused && video.srcObject) {
+        video.play().then(
+          () => ($('tap-start').hidden = true),
+          () => ($('tap-start').hidden = false),
+        );
+      }
+      return renderWatch(pb, now, { position: Math.max(0, expectedPosition(pb, now)), duration: 0 });
+    }
     const local = localState();
     if (video.readyState === 0) return renderWatch(pb, now, local); // still loading
     let cmd = correction(pb, now, local);
@@ -880,7 +920,9 @@
     $('lobby-title').textContent = title;
     $('watch-title').textContent = title;
     $('watch-title-l').textContent = title;
-    const how = room.hd && !isHost() ? 'Streaming in 1080p' : 'Original quality';
+    const how = isScreen()
+      ? `Live from the host's PC · ${room.movie.quality === '1080p' ? '1080p' : 'Original quality'}`
+      : room.hd && !isHost() ? 'Streaming in 1080p' : 'Original quality';
     $('lobby-meta').textContent = `${formatBytes(room.movie.size)} · ${how}`;
     $('members').replaceChildren(...room.members.map(memberEl));
 
@@ -904,8 +946,10 @@
         play.hidden = false;
         play.textContent = 'Back to the movie';
       } else if (room.members.length < 2) {
-        status = 'Send your friends the room link.';
+        status = 'Send your friends the room link, or watch on your own.';
         sub = 'Tap the room code to share it. Keep CircleWatch open on this phone: friends get the movie from it.';
+        play.hidden = false;
+        play.textContent = 'Play';
       } else if (waiting) {
         status = `Waiting for ${waiting} ${waiting === 1 ? 'friend' : 'friends'} to get ready…`;
         const stuck = room.members.filter((m) => {
@@ -921,6 +965,15 @@
         status = 'Everyone is ready.';
         play.hidden = false;
         play.textContent = 'Play for everyone';
+      }
+    } else if (isScreen()) {
+      const host = room.members.find((m) => m.id === room.hostId);
+      const linked = state.screen && state.screen.state === 'connected';
+      status = started ? 'The movie is on.' : linked ? 'Ready.' : `Connecting to ${host ? host.name : 'the host'}…`;
+      sub = started ? '' : 'You watch the host’s player live. It starts when the host presses play.';
+      if (started) {
+        play.hidden = false;
+        play.textContent = 'Watch now';
       }
     } else if (copy && !copy.ready) {
       const host = room.members.find((m) => m.id === room.hostId);
@@ -1012,7 +1065,7 @@
     if (!code) return ($('join-error').textContent = 'Type the room code your friend sent you.');
     try {
       await connect();
-      send({ t: 'join', code, name: myName(), device: 'phone' });
+      send({ t: 'join', code, name: myName(), device: 'phone', caps: ['screen'] });
     } catch (err) {
       $('join-error').textContent = err.message;
     }
