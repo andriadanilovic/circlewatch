@@ -14,3 +14,9 @@ services:
       # Render sits in front of the server; the visitor's address is in X-Forwarded-For.
       - key: TRUST_PROXY
         value: "1"
+      # Optional relay for networks that block direct connections (Cloudflare Realtime TURN).
+      # Set these two in the Render dashboard (Environment), not here: they are secrets.
+      - key: CF_TURN_KEY_ID
+        sync: false
+      - key: CF_TURN_API_TOKEN
+        sync: false

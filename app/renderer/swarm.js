@@ -110,6 +110,7 @@
       this.waitingForHash = new Map(); // piece -> { data, from }
       this.hashWanted = new Set();
       this.peers = new Map();
+      this.linkStates = new Map(); // memberId -> { state, since, relayed } (shown to the person)
       this.strikes = new Map(); // memberId -> bad pieces received from them
       this.blocked = new Set(); // members who sent too many bad pieces: never trusted again
       this.order = shuffledOrder(this.count);
@@ -158,7 +159,9 @@
     }
 
     newPeer(id) {
-      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      // iceServers from the room server may include a relay (TURN) for networks that block
+      // direct connections; it's only used when a direct connection isn't possible.
+      const pc = new RTCPeerConnection({ iceServers: this.iceServers || ICE_SERVERS });
       const peer = {
         id,
         pc,
@@ -173,7 +176,11 @@
       this.peers.set(id, peer);
       pc.onicecandidate = (e) => e.candidate && this.signal(id, { candidate: e.candidate.toJSON() });
       pc.ondatachannel = (e) => this.setupChannel(peer, e.channel);
+      this.linkStates.set(id, { state: 'connecting', since: Date.now() });
       pc.onconnectionstatechange = () => {
+        this.linkStates.set(id, { state: pc.connectionState, since: Date.now() });
+        this.onLinkChange && this.onLinkChange();
+        if (pc.connectionState === 'connected') this.reportRoute(id, pc);
         if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
           if (this.peers.get(id) === peer) this.dropPeer(id, peer);
           // The one who opens connections tries again a bit later.
@@ -181,6 +188,35 @@
         }
       };
       return peer;
+    }
+
+    /** Note whether a connection goes through the relay (for the status line and diagnostics). */
+    async reportRoute(id, pc) {
+      try {
+        const stats = await pc.getStats();
+        let pairId = null;
+        stats.forEach((r) => {
+          if (r.type === 'transport' && r.selectedCandidatePairId) pairId = r.selectedCandidatePairId;
+        });
+        let relayed = false;
+        stats.forEach((r) => {
+          if (r.type === 'candidate-pair' && (r.id === pairId || (!pairId && r.nominated && r.state === 'succeeded'))) {
+            const local = stats.get(r.localCandidateId);
+            const remote = stats.get(r.remoteCandidateId);
+            relayed = (local && local.candidateType === 'relay') || (remote && remote.candidateType === 'relay');
+          }
+        });
+        const link = this.linkStates.get(id);
+        if (link) link.relayed = relayed;
+        this.onLinkChange && this.onLinkChange();
+      } catch {}
+    }
+
+    /** How the connection to one member is doing: connecting / connected / failed, and for how long. */
+    linkTo(id) {
+      const link = this.linkStates.get(id);
+      if (!link) return { state: 'waiting', seconds: 0 };
+      return { ...link, seconds: (Date.now() - link.since) / 1000 };
     }
 
     reconnect(id) {

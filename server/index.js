@@ -108,8 +108,39 @@ function addMember(room, ws, name, progress, device) {
   return member;
 }
 
+// ---- Relay (TURN) for networks that block direct device-to-device connections ----
+// Optional: with a Cloudflare Realtime TURN key in CF_TURN_KEY_ID and CF_TURN_API_TOKEN, the
+// server hands out short-lived relay credentials. Devices still connect directly whenever they
+// can; the relay is only used when that fails.
+const STUN = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+let iceServers = STUN;
+let iceFetchedAt = 0;
+
+async function refreshIceServers() {
+  const keyId = process.env.CF_TURN_KEY_ID;
+  const token = process.env.CF_TURN_API_TOKEN;
+  if (!keyId || !token) return;
+  const base = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials`;
+  const opts = { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ ttl: 86400 }) };
+  try {
+    let res = await fetch(`${base}/generate-ice-servers`, opts);
+    if (res.status === 404) res = await fetch(`${base}/generate`, opts);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = await res.json();
+    const list = Array.isArray(body.iceServers) ? body.iceServers : body.iceServers ? [body.iceServers] : [];
+    if (!list.length) throw new Error('no servers in reply');
+    iceServers = [...STUN, ...list];
+    iceFetchedAt = Date.now();
+    console.log(`Relay credentials ready (${list.length} entries)`);
+  } catch (err) {
+    console.error('Could not get relay credentials:', err.message);
+  }
+}
+refreshIceServers();
+setInterval(refreshIceServers, 6 * 3600 * 1000);
+
 function joinedMessage(room, member) {
-  return { t: 'joined', you: member.id, token: member.token, room: roomView(room), chat: room.chat };
+  return { t: 'joined', you: member.id, token: member.token, room: roomView(room), chat: room.chat, iceServers, relay: iceFetchedAt > 0 };
 }
 
 function removeMember(room, member) {
@@ -329,7 +360,8 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/health') {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
-    return res.end('CircleWatch room server is running.\n');
+    const relay = iceFetchedAt ? 'on' : process.env.CF_TURN_KEY_ID ? 'configured, but getting credentials failed (check the key and token)' : 'off';
+    return res.end(`CircleWatch room server is running.\nRelay for blocked networks: ${relay}\n`);
   }
   // /join/K7F-29Q opens the phone app with the code filled in.
   const file = FILES[url.pathname] || (/^\/join\/[A-Za-z0-9-]{6,7}$/.test(url.pathname) ? FILES['/'] : null);

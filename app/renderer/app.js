@@ -107,6 +107,8 @@ function onMessage(msg) {
   switch (msg.t) {
     case 'joined':
       state.token = msg.token;
+      state.iceServers = msg.iceServers;
+      state.relay = !!msg.relay;
       state.chat = Array.isArray(msg.chat) ? msg.chat : [];
       if (state.reconnecting) {
         // Back after a dropped connection: keep the copy and the movie going as they are.
@@ -247,6 +249,8 @@ async function startTransfer() {
   state.lastProgressSent = 0;
   const hd = is1080p();
   const swarm = new window.CWSwarm.Swarm({
+    iceServers: state.iceServers,
+    onLinkChange: () => renderLobbyThrottled(),
     me: state.me,
     hostId: room.hostId,
     movie: room.movie,
@@ -302,6 +306,8 @@ async function maybePreparePhoneVersion() {
     const info = await window.circlewatch.transcodeStart(state.movie.path);
     state.converting = { encoder: info.encoder, speed: 0, converted: 0, duration: info.duration, done: false };
     const swarm = new window.CWSwarm.Swarm({
+    iceServers: state.iceServers,
+    onLinkChange: () => renderLobbyThrottled(),
       me: state.me,
       hostId: room.hostId,
       movie: room.movie,
@@ -365,6 +371,20 @@ window.circlewatch.onTranscode((ev, data) => {
 
 // Streaming: the player is reading at this piece, so fetch from there first.
 window.circlewatch.onStreamNeed((piece) => state.transfer && state.transfer.need(piece));
+
+// Friend: what's happening with the connection to the host.
+function connectingText(room) {
+  const host = room.members.find((m) => m.id === room.hostId);
+  const name = host ? `${host.name}'s ${host.device === 'phone' ? 'phone' : 'PC'}` : 'the host';
+  const link = state.transfer ? state.transfer.linkTo(room.hostId) : { state: 'waiting', seconds: 0 };
+  if (link.state === 'failed' || (link.state !== 'connected' && link.seconds > 20)) {
+    if (host && host.away) return `Can't reach ${name}. The host must keep CircleWatch open.`;
+    return state.relay
+      ? `Can't connect to ${name}. Check both internet connections, then rejoin.`
+      : `Can't connect to ${name}: your networks block a direct connection. Try being on the same Wi-Fi.`;
+  }
+  return `Connecting to ${name}…`;
+}
 
 function formatDuration(seconds) {
   if (!isFinite(seconds) || seconds <= 0) return '';
@@ -551,7 +571,7 @@ function renderLobby() {
     const from = copy.peers > 1 ? ` from ${copy.peers} people` : '';
     status = copy.bytesPerSec
       ? `${isStreaming() ? 'Buffering' : 'Copying the movie'}: ${formatBytes(copy.bytesPerSec)}/s${from}${eta && !isStreaming() ? `, ${eta}` : ''}.`
-      : 'Connecting…';
+      : connectingText(room);
   } else if (alone) {
     status = 'Send your friends the invite code below.';
   } else if (waiting > 0) {
@@ -834,3 +854,6 @@ window.cwPlayer.onAction((action) => {
     leaveRoom();
   }
 });
+
+// Lobby: refresh the connection status every couple of seconds while waiting.
+setInterval(() => state.room && !state.playerOpen && renderLobby(), 2000);

@@ -168,6 +168,8 @@
         const resumed = state.reconnecting;
         state.reconnecting = false;
         state.token = msg.token;
+        state.iceServers = msg.iceServers;
+        state.relay = !!msg.relay;
         state.me = msg.you;
         state.room = msg.room;
         state.chat = msg.chat || [];
@@ -178,6 +180,7 @@
           break;
         }
         state.drifts = {};
+        keepAwake(); // from here on: a sleeping phone stops sharing and receiving
         history.replaceState(null, '', `/join/${msg.room.code}`);
         show('lobby');
         startSharing().catch((err) => {
@@ -240,6 +243,7 @@
     state.room = null;
     state.me = null;
     state.reconnecting = false;
+    releaseWakeLock();
     history.replaceState(null, '', '/');
     show('join');
   }
@@ -351,6 +355,8 @@
       };
       state.groupId = 'o';
       state.transfer = new window.CWSwarm.Swarm({
+        iceServers: state.iceServers,
+        onLinkChange: renderThrottled,
         me: state.me,
         hostId: room.hostId,
         movie: room.movie,
@@ -377,6 +383,8 @@
     state.store = store;
     state.groupId = groupId;
     const swarm = new window.CWSwarm.Swarm({
+        iceServers: state.iceServers,
+        onLinkChange: renderThrottled,
       me: state.me,
       hostId: room.hostId,
       movie: room.movie,
@@ -567,12 +575,25 @@
     } catch {}
   }
   function releaseWakeLock() {
+    if (state.room) return; // still in the room: keep the screen on
     if (wakeLock) wakeLock.release().catch(() => {});
     wakeLock = null;
   }
+  let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.watching) keepAwake();
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+      return;
+    }
+    if (!state.room) return;
+    keepAwake();
+    if (hiddenAt && Date.now() - hiddenAt > 5000 && isHost()) {
+      toast('While CircleWatch was in the background, friends could not get the movie from this phone. Keep it open.', 6000);
+    }
+    hiddenAt = 0;
   });
+  // Lobby: refresh the connection status every couple of seconds.
+  setInterval(() => state.room && !state.watching && render(), 2000);
 
   // ---------- sync (same rules as on the PC) ----------
 
@@ -880,16 +901,40 @@
         play.textContent = 'Back to the movie';
       } else if (room.members.length < 2) {
         status = 'Send your friends the room link.';
-        sub = 'Tap the room code to share it.';
-      } else if (waiting) status = `Waiting for ${waiting} ${waiting === 1 ? 'friend' : 'friends'} to get ready…`;
+        sub = 'Tap the room code to share it. Keep CircleWatch open on this phone: friends get the movie from it.';
+      } else if (waiting) {
+        status = `Waiting for ${waiting} ${waiting === 1 ? 'friend' : 'friends'} to get ready…`;
+        const stuck = room.members.filter((m) => {
+          if (m.id === state.me || m.ready) return false;
+          const link = state.transfer ? state.transfer.linkTo(m.id) : { state: 'waiting', seconds: 0 };
+          return link.state === 'failed' || (link.state !== 'connected' && link.seconds > 20);
+        });
+        sub = stuck.length
+          ? `Can't connect to ${stuck.map((m) => m.name).join(', ')}. Your networks may block direct connections: try the same Wi-Fi.`
+          : 'Keep CircleWatch open on this phone: friends get the movie from it.';
+      }
       else {
         status = 'Everyone is ready.';
         play.hidden = false;
         play.textContent = 'Play for everyone';
       }
     } else if (copy && !copy.ready) {
-      status = 'Getting the first few seconds ready…';
-      sub = copy.bytesPerSec ? `${formatBytes(copy.bytesPerSec)}/s` : 'Connecting…';
+      const host = room.members.find((m) => m.id === room.hostId);
+      const hostName = host ? `${host.name}'s ${host.device === 'phone' ? 'phone' : 'PC'}` : 'the host';
+      const link = state.transfer ? state.transfer.linkTo(room.hostId) : { state: 'waiting', seconds: 0 };
+      if (link.state === 'connected') {
+        status = 'Getting the first few seconds ready…';
+        sub = `${copy.bytesPerSec ? `${formatBytes(copy.bytesPerSec)}/s from ${hostName}` : `Connected to ${hostName}`}${link.relayed ? ' (through the relay)' : ''}`;
+      } else if (link.state === 'failed' || link.seconds > 20) {
+        status = `Can't connect to ${hostName}.`;
+        sub = state.relay
+          ? 'Check that both devices have working internet, then rejoin.'
+          : 'Your networks block a direct connection between the two devices. Try both on the same Wi-Fi, or one on Wi-Fi and the other on mobile data, then rejoin.';
+        if (host && host.away) sub = `${host.name} seems to have left or locked their screen. The host must keep CircleWatch open.`;
+      } else {
+        status = `Connecting to ${hostName}…`;
+        sub = host && host.away ? `${host.name}'s screen may be locked: the host must keep CircleWatch open.` : '';
+      }
     } else if (started) {
       status = 'The movie is on.';
       play.hidden = false;
