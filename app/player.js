@@ -55,6 +55,7 @@ class Player {
     this.expectPause = null;
     this.ourSeeks = 0;
     this.userSeek = false;
+    this.lastUiView = null;
     const mpv = new Mpv();
     this.mpv = mpv;
     mpv.on('property', (name, value) => this.onProperty(name, value));
@@ -261,6 +262,33 @@ class Player {
 
   sendToOverlay(channel, data) {
     if (this.overlay && !this.overlay.isDestroyed()) this.overlay.webContents.send(channel, data);
+    if (this.mode === 'window') this.sendToMpvUi(channel, data);
+  }
+
+  /** Separate window: the room's state for CircleWatch's controls inside mpv (circlewatch-ui.lua). */
+  sendToMpvUi(channel, data) {
+    const mpv = this.mpv;
+    if (!mpv || !data) return;
+    if (channel === 'view') {
+      const chat = Array.isArray(data.chat) ? data.chat : [];
+      const last = chat[chat.length - 1];
+      const compact = JSON.stringify({
+        title: data.title || '',
+        live: !!data.live,
+        connected: data.connected !== false,
+        total: data.total || 0,
+        inSync: data.inSync || 0,
+        countdown: data.countdown == null ? null : data.countdown,
+        chatCount: chat.length,
+        chatLast: last ? { name: last.name, text: last.text, color: last.color } : null,
+      });
+      if (compact === this.lastUiView) return; // the app sends this often; only changes go to mpv
+      this.lastUiView = compact;
+      mpv.command('script-message', 'circlewatch-view', compact).catch(() => {});
+    } else if (channel === 'toast') {
+      const text = typeof data === 'string' ? data : data.text;
+      if (text) mpv.command('script-message', 'circlewatch-toast', String(text)).catch(() => {});
+    }
   }
 
   async close() {

@@ -48,6 +48,13 @@
         ]
       },
       {
+        "from": "app/mpv-ui",
+        "to": "mpv-ui",
+        "filter": [
+          "*.lua"
+        ]
+      },
+      {
         "from": "vendor/movie-audio",
         "to": "movie-audio",
         "filter": [

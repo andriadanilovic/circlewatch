@@ -25,6 +25,9 @@ Watch movies together, each on your own PC, in full quality. One person hosts a 
   (The older file-streaming modes still work for rooms that phones host.)
 - [x] The host can start a movie alone; friends who join later come straight in.
 - [x] Stream sound is only the movie player's (Windows process capture, `native/movie-audio.cpp`), so voice chat on the host's PC isn't sent back to friends. The movie opens in its own player window by default (the embedded view was black on some PCs).
+- [x] The host's player window uses CircleWatch's own controls (`app/mpv-ui/circlewatch-ui.lua`,
+  replacing mpv's stock bar): room status, LIVE badge, chat bubbles and the start countdown.
+  Set `CIRCLEWATCH_MPV_STOCK_UI=1` to get mpv's original controls back.
 - [x] In-app updates: the **Check for updates** button at the top downloads a new release and
   restarts into it (installed app only).
 

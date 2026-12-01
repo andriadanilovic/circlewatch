@@ -1175,6 +1175,7 @@ function updateOverlay(pb, now) {
   const countdown = pb.playing && now < pb.at && pb.action === 'start' ? Math.ceil((pb.at - now) / 1000) : null;
   window.cwPlayer.updateOverlay({
     title: prettyTitle(state.room.movie.name),
+    live: isScreen(), // the host's player is being shared live
     members: members.map((m) => {
       const d = state.drifts[m.id];
       let sync = m.away ? 'reconnecting' : !d || Date.now() - d.at > 5000 ? '' : Math.abs(d.drift) < 0.3 ? 'synced' : 'catching up';

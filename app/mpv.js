@@ -21,6 +21,21 @@ function findMpv() {
   return exe; // rely on PATH
 }
 
+/**
+ * CircleWatch's own controls for mpv's window (replaces mpv's stock control bar). mpv runs as a
+ * separate program, so in the installed app the script must sit outside app.asar
+ * (extraResources → resources/mpv-ui).
+ */
+function findUiScript() {
+  const name = 'circlewatch-ui.lua';
+  const candidates = [
+    process.resourcesPath && path.join(process.resourcesPath, 'mpv-ui', name),
+    !__dirname.includes('.asar') && path.join(__dirname, 'mpv-ui', name),
+  ].filter(Boolean);
+  for (const c of candidates) if (fs.existsSync(c)) return c;
+  return null;
+}
+
 function ipcPath() {
   const id = `circlewatch-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   return process.platform === 'win32' ? `\\\\.\\pipe\\${id}` : path.join(os.tmpdir(), `${id}.sock`);
@@ -49,8 +64,31 @@ class Mpv extends EventEmitter {
    */
   async start({ wid, ownWindow, logFile, extraArgs = [] } = {}) {
     const socketPath = ipcPath();
+    const uiScript = ownWindow && process.env.CIRCLEWATCH_MPV_STOCK_UI !== '1' ? findUiScript() : null;
     const inputArgs = ownWindow
-      ? [`--title=${ownWindow.title}`, `--geometry=${ownWindow.geometry}`, '--osd-level=1']
+      ? [
+          `--title=${ownWindow.title}`,
+          `--geometry=${ownWindow.geometry}`,
+          '--osd-level=1',
+          ...(uiScript
+            ? [
+                // Our control bar instead of mpv's stock one (falls back to mpv's if the file is missing).
+                '--osc=no',
+                `--script=${uiScript}`,
+                '--osd-bar=no',
+                '--osd-on-seek=no',
+                // mpv's own short messages (e.g. volume from the keyboard), in CircleWatch's style.
+                '--osd-font=Segoe UI',
+                '--osd-font-size=30',
+                '--osd-color=#E6E6EA',
+                '--osd-border-color=#99000000',
+                '--osd-border-size=1.5',
+                '--osd-shadow-offset=0',
+                '--osd-margin-x=28',
+                '--osd-margin-y=24',
+              ]
+            : []),
+        ]
       : [
           // Our overlay handles all mouse and keyboard input.
           '--no-osc',
