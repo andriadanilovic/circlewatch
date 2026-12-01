@@ -46,6 +46,13 @@ contextBridge.exposeInMainWorld('circlewatch', {
   onStreamNeed: (fn) => ipcRenderer.on('stream-need', (_e, piece) => fn(piece)),
   showInFolder: (filePath) => ipcRenderer.invoke('show-in-folder', filePath),
 
+  // Screen sharing: only the movie player's sound (16-bit 48 kHz stereo chunks).
+  movieAudio: {
+    start: () => ipcRenderer.invoke('movie-audio-start'),
+    stop: () => ipcRenderer.invoke('movie-audio-stop'),
+    onChunk: (fn) => ipcRenderer.on('movie-audio', (_e, chunk) => fn(chunk)),
+  },
+
   // Updates from GitHub releases: check, download, restart into the new version.
   updates: {
     status: () => ipcRenderer.invoke('update-status'),

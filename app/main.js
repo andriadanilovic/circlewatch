@@ -6,6 +6,7 @@ const { StreamServer, HlsServer } = require('./streamserver');
 const { Transcoder } = require('./transcoder');
 const { VIDEO_EXTENSIONS, isValidMovie } = require('./videos');
 const { Player } = require('./player');
+const { MovieAudio } = require('./movieaudio');
 
 const fsSync = require('node:fs');
 
@@ -72,7 +73,9 @@ function createWindow() {
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWin = win;
-  player = new Player(win, { mode: process.env.CIRCLEWATCH_PLAYER || loadSettings().playerMode || 'embedded' });
+  // The movie opens in mpv's own window by default: the embedded view stays black on some
+  // Windows PCs. (A new setting name, so earlier "embedded" choices don't carry over.)
+  player = new Player(win, { mode: process.env.CIRCLEWATCH_PLAYER || loadSettings().playerView || 'window' });
   win.on('closed', () => {
     player.close();
     mainWin = null;
@@ -98,7 +101,7 @@ ipcMain.handle('player-close', () => player.close());
 ipcMain.handle('player-fullscreen', () => player.toggleFullScreen(true));
 // "Picture black?": switch to mpv's own window (saved for next time) and reopen the movie.
 ipcMain.handle('player-mode', async (_e, mode) => {
-  saveSettings({ playerMode: mode === 'window' ? 'window' : 'embedded' });
+  saveSettings({ playerView: mode === 'window' ? 'window' : 'embedded' });
   player.setMode(mode);
   return player.mode;
 });
@@ -241,14 +244,32 @@ function setupScreenShare() {
       if (!mainWin || request.frame !== mainWin.webContents.mainFrame) return callback({});
       const source = await playerCaptureSource();
       if (!source) return callback({});
-      // 'loopback' = everything the PC plays (Windows only), like Discord's screen share sound.
-      callback(process.platform === 'win32' ? { video: source, audio: 'loopback' } : { video: source });
+      // Sound: normally only the movie player's (movieAudio, below). As a fallback, 'loopback' =
+      // everything the PC plays (Windows only), which also picks up voice chat.
+      const whole = process.platform === 'win32' && wantSystemAudio;
+      callback(whole ? { video: source, audio: 'loopback' } : { video: source });
     } catch (err) {
       console.error('screen share:', err);
       callback({});
     }
   });
 }
+
+// Only the movie player's sound, for the screen share (see movieaudio.js).
+let wantSystemAudio = false;
+const movieAudio = new MovieAudio((chunk) => {
+  if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('movie-audio', chunk);
+});
+ipcMain.handle('movie-audio-start', async () => {
+  const ok = await movieAudio.start(player && player.pid);
+  wantSystemAudio = !ok; // couldn't: share the whole PC's sound instead
+  return { ok, helper: movieAudio.available };
+});
+ipcMain.handle('movie-audio-stop', () => {
+  movieAudio.stop();
+  wantSystemAudio = true; // until the next successful start
+});
+app.on('before-quit', () => movieAudio.stop());
 
 // ---- Updates ----
 // Installed app: new versions come from the GitHub releases (see README, "Releasing an update").

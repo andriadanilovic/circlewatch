@@ -24,6 +24,7 @@ Watch movies together, each on your own PC, in full quality. One person hosts a 
   **Original** quality or **1080p**. Nobody copies the file. **Download first** is still there.
   (The older file-streaming modes still work for rooms that phones host.)
 - [x] The host can start a movie alone; friends who join later come straight in.
+- [x] Stream sound is only the movie player's (Windows process capture, `native/movie-audio.cpp`), so voice chat on the host's PC isn't sent back to friends. The movie opens in its own player window by default (the embedded view was black on some PCs).
 - [x] In-app updates: the **Check for updates** button at the top downloads a new release and
   restarts into it (installed app only).
 

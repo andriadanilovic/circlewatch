@@ -41,6 +41,11 @@ class Player {
     return path.join(app.getPath('userData'), 'logs', 'player-log.txt');
   }
 
+  /** The mpv process id (to capture just its sound). */
+  get pid() {
+    return this.mpv && this.mpv.proc ? this.mpv.proc.pid : null;
+  }
+
   get isOpen() {
     return !!this.mpv;
   }

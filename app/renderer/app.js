@@ -356,13 +356,18 @@ async function startCapture() {
   state.capture = 'starting';
   try {
     const original = state.room.movie.quality !== '1080p';
-    const stream = await navigator.mediaDevices.getDisplayMedia({
+    // Sound: only the movie player's, so voice chat and other sounds on this PC stay out of the
+    // stream (friends would hear themselves). If that's not possible, the whole PC's sound.
+    const movieSound = await startMovieAudio();
+    const captured = await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: { ideal: original ? 60 : 30, max: 60 } },
       // Movie sound as it is: no call-style echo or noise filtering.
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 },
+      audio: movieSound ? false : { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 },
     });
+    const stream = new MediaStream([...captured.getVideoTracks(), ...(movieSound ? [movieSound] : captured.getAudioTracks())]);
     if (state.capture !== 'starting') {
       stream.getTracks().forEach((t) => t.stop()); // the movie closed while we were starting
+      stopMovieAudio();
       return;
     }
     state.capture = stream;
@@ -371,8 +376,10 @@ async function startCapture() {
     });
     await state.screen.setStream(stream);
     if (!stream.getAudioTracks().length) hostNotice('Sharing the picture, but the sound could not be captured.');
+    else if (!movieSound) hostNotice("Sharing your PC's sound: friends may also hear your voice chat.");
   } catch (err) {
     state.capture = null;
+    stopMovieAudio();
     hostNotice(`Couldn't share the movie: ${err.message || err}`);
   }
 }
@@ -381,8 +388,53 @@ function stopCapture() {
   const stream = state.capture;
   state.capture = null;
   if (stream && typeof stream !== 'string') stream.getTracks().forEach((t) => t.stop());
+  stopMovieAudio();
   if (state.screen && state.screen.setStream) state.screen.setStream(null);
 }
+
+// The movie player's sound as a track (Windows: movie-audio.exe). Null if it can't be done.
+let movieAudio = null; // { ctx, node, track }
+async function startMovieAudio() {
+  stopMovieAudio();
+  let started;
+  try {
+    started = await window.circlewatch.movieAudio.start();
+  } catch {
+    return null;
+  }
+  if (!started || !started.ok) return null;
+  try {
+    const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    await ctx.audioWorklet.addModule('movie-audio-worklet.js');
+    const node = new AudioWorkletNode(ctx, 'pcm-player', { numberOfInputs: 0, outputChannelCount: [2] });
+    const dest = ctx.createMediaStreamDestination();
+    dest.channelCount = 2;
+    node.connect(dest);
+    await ctx.resume().catch(() => {});
+    movieAudio = { ctx, node, track: dest.stream.getAudioTracks()[0] };
+    return movieAudio.track;
+  } catch (err) {
+    console.warn('movie sound:', err);
+    window.circlewatch.movieAudio.stop();
+    return null;
+  }
+}
+
+function stopMovieAudio() {
+  const m = movieAudio;
+  movieAudio = null;
+  window.circlewatch.movieAudio.stop();
+  if (m) {
+    m.track.stop();
+    m.ctx.close().catch(() => {});
+  }
+}
+
+window.circlewatch.movieAudio.onChunk((chunk) => {
+  if (!movieAudio) return;
+  const copy = new Uint8Array(chunk); // its own, aligned buffer
+  movieAudio.node.port.postMessage(copy.buffer, [copy.buffer]);
+});
 
 // Friend: show the host's shared screen.
 function attachLive(stream) {
